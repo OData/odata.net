@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -19,6 +20,175 @@ namespace Microsoft.OData.Tests.Json
 {
     public class JsonReaderTests
     {
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ReadODataValue_RejectsUnexpectedNode(bool asynchronous)
+        {
+            using var reader = new JsonReader(new StringReader(""), false);
+            Assert.False(reader.Read());
+
+            ODataException exception = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => reader.ReadODataValueAsync()) : Assert.Throws<ODataException>(() => reader.ReadODataValue());
+
+            Assert.Equal(Error.Format(SRResources.JsonReaderExtensions_UnexpectedNodeDetected, "PrimitiveValue|StartObject|StartArray", JsonNodeType.EndOfInput), exception.Message);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public async Task ReadODataValue_UsesConstantCallDepthForNestedContainers(bool asynchronous, bool yieldReads)
+        {
+            var payload = new StringBuilder();
+            for (int index = 0; index < 16; index++)
+            {
+                payload.Append("{\"child\":[");
+            }
+
+            payload.Append("7");
+            for (int index = 0; index < 16; index++)
+            {
+                payload.Append("]}");
+            }
+
+            using var reader = new CallDepthJsonReader(new StringReader(payload.ToString()), yieldReads);
+            Assert.True(reader.Read());
+
+            ODataValue value = asynchronous ? await reader.ReadODataValueAsync() : reader.ReadODataValue();
+
+            for (int index = 0; index < 16; index++)
+            {
+                var resource = Assert.IsType<ODataResourceValue>(value);
+                var property = Assert.Single(resource.Properties);
+                Assert.Equal("child", property.Name);
+                var collection = Assert.IsType<ODataCollectionValue>(property.Value);
+                value = Assert.IsAssignableFrom<ODataValue>(Assert.Single(collection.Items));
+            }
+
+            Assert.Equal(7, Assert.IsType<ODataPrimitiveValue>(value).Value);
+            Assert.Equal(JsonNodeType.EndOfInput, reader.NodeType);
+            var depths = asynchronous ? reader.AsyncCallDepths : reader.SyncCallDepths;
+            Assert.Equal(32, depths.Count);
+            if (!yieldReads)
+            {
+                Assert.InRange(depths.Max() - depths.Min(), 0, 8);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ReadODataValue_PreservesMixedValuesAndReaderPosition(bool asynchronous)
+        {
+            using var reader = new JsonReader(new StringReader("[{\"same\":1,\"same\":2,\"emptyObject\":{},\"emptyArray\":[],\"nothing\":null,\"items\":[true,\"text\",{\"n\":3}]},7]"), false);
+            Assert.True(reader.Read());
+            reader.ReadStartArray();
+
+            var resource = Assert.IsType<ODataResourceValue>(asynchronous ? await reader.ReadODataValueAsync() : reader.ReadODataValue());
+
+            Assert.Equal(new[] { "same", "same", "emptyObject", "emptyArray", "nothing", "items" }, resource.Properties.Select(property => property.Name));
+            Assert.Equal(new object[] { 1, 2 }, resource.Properties.Take(2).Select(property => property.Value));
+            Assert.Empty(Assert.IsType<ODataResourceValue>(resource.Properties.Single(property => property.Name == "emptyObject").Value).Properties);
+            Assert.Empty(Assert.IsType<ODataCollectionValue>(resource.Properties.Single(property => property.Name == "emptyArray").Value).Items);
+            Assert.Null(resource.Properties.Single(property => property.Name == "nothing").Value);
+            var items = Assert.IsType<ODataCollectionValue>(resource.Properties.Single(property => property.Name == "items").Value).Items;
+            Assert.Equal(true, Assert.IsType<ODataPrimitiveValue>(items.ElementAt(0)).Value);
+            Assert.Equal("text", Assert.IsType<ODataPrimitiveValue>(items.ElementAt(1)).Value);
+            Assert.Equal(3, Assert.Single(Assert.IsType<ODataResourceValue>(items.ElementAt(2)).Properties).Value);
+            Assert.Equal(JsonNodeType.PrimitiveValue, reader.NodeType);
+            Assert.Equal(7, reader.ReadPrimitiveValue());
+            reader.ReadEndArray();
+            Assert.Equal(JsonNodeType.EndOfInput, reader.NodeType);
+        }
+
+        [Theory]
+        [InlineData(false, "{}")]
+        [InlineData(true, "{}")]
+        [InlineData(false, "[]")]
+        [InlineData(true, "[]")]
+        [InlineData(false, "null")]
+        [InlineData(true, "null")]
+        public async Task ReadODataValue_PreservesEmptyRootValues(bool asynchronous, string payload)
+        {
+            using var reader = new JsonReader(new StringReader(payload), false);
+            Assert.True(reader.Read());
+
+            var value = asynchronous ? await reader.ReadODataValueAsync() : reader.ReadODataValue();
+
+            if (payload == "{}")
+            {
+                Assert.Empty(Assert.IsType<ODataResourceValue>(value).Properties);
+            }
+            else if (payload == "[]")
+            {
+                Assert.Empty(Assert.IsType<ODataCollectionValue>(value).Items);
+            }
+            else
+            {
+                Assert.IsType<ODataNullValue>(value);
+            }
+
+            Assert.Equal(JsonNodeType.EndOfInput, reader.NodeType);
+        }
+
+        [Theory]
+        [InlineData(false, "{\"child\":[}")]
+        [InlineData(true, "{\"child\":[}")]
+        [InlineData(false, "[{\"child\":1}")]
+        [InlineData(true, "[{\"child\":1}")]
+        public async Task ReadODataValue_RejectsIncompleteContainers(bool asynchronous, string payload)
+        {
+            using var reader = new JsonReader(new StringReader(payload), false);
+            Assert.True(reader.Read());
+
+            if (asynchronous)
+            {
+                await Assert.ThrowsAsync<ODataException>(() => reader.ReadODataValueAsync());
+            }
+            else
+            {
+                Assert.Throws<ODataException>(() => reader.ReadODataValue());
+            }
+        }
+
+        private sealed class CallDepthJsonReader : JsonReader
+        {
+            private readonly bool yieldReads;
+
+            public CallDepthJsonReader(TextReader reader, bool yieldReads) : base(reader, false)
+            {
+                this.yieldReads = yieldReads;
+            }
+
+            public List<int> SyncCallDepths { get; } = new List<int>();
+            public List<int> AsyncCallDepths { get; } = new List<int>();
+
+            public override bool Read()
+            {
+                if (this.NodeType == JsonNodeType.StartObject || this.NodeType == JsonNodeType.StartArray)
+                {
+                    this.SyncCallDepths.Add(new StackTrace().FrameCount);
+                }
+
+                return base.Read();
+            }
+
+            public override async Task<bool> ReadAsync()
+            {
+                if (this.NodeType == JsonNodeType.StartObject || this.NodeType == JsonNodeType.StartArray)
+                {
+                    this.AsyncCallDepths.Add(new StackTrace().FrameCount);
+                }
+
+                if (this.yieldReads)
+                {
+                    await Task.Yield();
+                }
+
+                return await base.ReadAsync().ConfigureAwait(false);
+            }
+        }
+
         [Fact]
         public void DottedNumberShouldBeReadAsDecimal()
         {
