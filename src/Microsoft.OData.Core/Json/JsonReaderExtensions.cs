@@ -351,51 +351,94 @@ namespace Microsoft.OData.Json
 
         internal static ODataValue ReadODataValue(this IJsonReader jsonReader)
         {
+            return ReadODataValue(jsonReader, 0, 0, false);
+        }
+
+        /// <summary>
+        /// Reads an arbitrary JSON value while sharing the enclosing error reader's depth budget.
+        /// </summary>
+        /// <param name="jsonReader">The reader positioned at the value.</param>
+        /// <param name="maxNestingDepth">The configured maximum container depth.</param>
+        /// <param name="recursionDepth">The depth already consumed by enclosing inner-error objects.</param>
+        /// <returns>The materialized OData value.</returns>
+        internal static ODataValue ReadODataValue(this IJsonReader jsonReader, int maxNestingDepth, int recursionDepth)
+        {
+            return ReadODataValue(jsonReader, maxNestingDepth, recursionDepth, true);
+        }
+
+        private static ODataValue ReadODataValue(IJsonReader jsonReader, int maxNestingDepth, int recursionDepth, bool validateNestingDepth)
+        {
             if (jsonReader.NodeType == JsonNodeType.PrimitiveValue)
             {
                 object primitiveValue = jsonReader.ReadPrimitiveValue();
-
                 return primitiveValue.ToODataValue();
             }
-            else if (jsonReader.NodeType == JsonNodeType.StartObject)
-            {
-                jsonReader.ReadStartObject();
-                ODataResourceValue resourceValue = new ODataResourceValue();
-                IList<ODataProperty> propertyList = new List<ODataProperty>();
 
-                while (jsonReader.NodeType != JsonNodeType.EndObject)
-                {
-                    ODataProperty property = new ODataProperty();
-                    property.Name = jsonReader.ReadPropertyName();
-                    property.Value = jsonReader.ReadODataValue();
-                    propertyList.Add(property);
-                }
-
-                resourceValue.Properties = propertyList;
-
-                jsonReader.ReadEndObject();
-
-                return resourceValue;
-            }
-            else if (jsonReader.NodeType == JsonNodeType.StartArray)
-            {
-                jsonReader.ReadStartArray();
-                ODataCollectionValue collectionValue = new ODataCollectionValue();
-                IList<object> propertyList = new List<object>();
-
-                while (jsonReader.NodeType != JsonNodeType.EndArray)
-                {
-                    propertyList.Add(jsonReader.ReadODataValue());
-                }
-
-                collectionValue.Items = propertyList;
-                jsonReader.ReadEndArray();
-
-                return collectionValue;
-            }
-            else
+            if (jsonReader.NodeType != JsonNodeType.StartObject && jsonReader.NodeType != JsonNodeType.StartArray)
             {
                 return jsonReader.ReadAsUntypedOrNullValue();
+            }
+
+            // Keep container traversal on the managed heap so nesting depth cannot
+            // consume the native call stack. Property values retain source order.
+            Stack<(ODataValue Value, string PropertyName)> scopes = new Stack<(ODataValue Value, string PropertyName)>();
+            string propertyName = null;
+            while (true)
+            {
+                if (jsonReader.NodeType == JsonNodeType.StartObject)
+                {
+                    if (validateNestingDepth)
+                    {
+                        ValidationUtils.IncreaseAndValidateRecursionDepth(ref recursionDepth, maxNestingDepth);
+                    }
+
+                    jsonReader.ReadStartObject();
+                    scopes.Push((new ODataResourceValue { Properties = new List<ODataProperty>() }, propertyName));
+                }
+                else if (jsonReader.NodeType == JsonNodeType.StartArray)
+                {
+                    if (validateNestingDepth)
+                    {
+                        ValidationUtils.IncreaseAndValidateRecursionDepth(ref recursionDepth, maxNestingDepth);
+                    }
+
+                    jsonReader.ReadStartArray();
+                    scopes.Push((new ODataCollectionValue { Items = new List<object>() }, propertyName));
+                }
+                else
+                {
+                    ODataValue value = jsonReader.NodeType == JsonNodeType.PrimitiveValue
+                        ? jsonReader.ReadPrimitiveValue().ToODataValue()
+                        : jsonReader.ReadAsUntypedOrNullValue();
+                    AddODataValueToParent(scopes.Peek().Value, propertyName, value);
+                }
+
+                while (jsonReader.NodeType == JsonNodeType.EndObject || jsonReader.NodeType == JsonNodeType.EndArray)
+                {
+                    (ODataValue container, string parentPropertyName) = scopes.Pop();
+                    if (container is ODataResourceValue)
+                    {
+                        jsonReader.ReadEndObject();
+                    }
+                    else
+                    {
+                        jsonReader.ReadEndArray();
+                    }
+
+                    if (validateNestingDepth)
+                    {
+                        recursionDepth--;
+                    }
+
+                    if (scopes.Count == 0)
+                    {
+                        return container;
+                    }
+
+                    AddODataValueToParent(scopes.Peek().Value, parentPropertyName, container);
+                }
+
+                propertyName = scopes.Peek().Value is ODataResourceValue ? jsonReader.ReadPropertyName() : null;
             }
         }
 
@@ -911,16 +954,31 @@ namespace Microsoft.OData.Json
         /// The value of the TResult parameter contains the <see cref="ODataValue"/> value read from the reader.</returns>
         internal static Task<ODataValue> ReadODataValueAsync(this IJsonReader jsonReader)
         {
+            return ReadODataValueAsync(jsonReader, 0, 0, false);
+        }
+
+        /// <summary>
+        /// Asynchronously reads an arbitrary JSON value while sharing the enclosing error reader's depth budget.
+        /// </summary>
+        /// <param name="jsonReader">The reader positioned at the value.</param>
+        /// <param name="maxNestingDepth">The configured maximum container depth.</param>
+        /// <param name="recursionDepth">The depth already consumed by enclosing inner-error objects.</param>
+        /// <returns>A task that materializes the OData value.</returns>
+        internal static Task<ODataValue> ReadODataValueAsync(this IJsonReader jsonReader, int maxNestingDepth, int recursionDepth)
+        {
+            return ReadODataValueAsync(jsonReader, maxNestingDepth, recursionDepth, true);
+        }
+
+        private static Task<ODataValue> ReadODataValueAsync(IJsonReader jsonReader, int maxNestingDepth, int recursionDepth, bool validateNestingDepth)
+        {
             switch (jsonReader.NodeType)
             {
                 case JsonNodeType.PrimitiveValue:
                     return jsonReader.ReadODataPrimitiveValueAsync();
 
                 case JsonNodeType.StartObject:
-                    return jsonReader.ReadODataResourceValueAsync();
-
                 case JsonNodeType.StartArray:
-                    return jsonReader.ReadODataCollectionValueAsync();
+                    return jsonReader.ReadODataContainerValueAsync(maxNestingDepth, recursionDepth, validateNestingDepth);
 
                 default:
                     return jsonReader.ReadAsUntypedOrNullValueAsync();
@@ -1097,67 +1155,92 @@ namespace Microsoft.OData.Json
         }
 
         /// <summary>
-        /// Asynchronously reads an object value, and materializes
-        /// it as an <see cref="ODataResourceValue"/>.
+        /// Asynchronously materializes a structured value without recursive reads.
         /// </summary>
-        /// <param name="jsonReader">The <see cref="JsonReader"/> positioned on a StartObject node.</param>
+        /// <param name="jsonReader">The reader positioned on a StartObject or StartArray node.</param>
+        /// <param name="maxNestingDepth">The configured maximum depth when validation is enabled.</param>
+        /// <param name="recursionDepth">The depth already consumed by enclosing inner errors.</param>
+        /// <param name="validateNestingDepth">Whether to apply the configured depth budget.</param>
         /// <returns>A task that represents the asynchronous read operation.
-        /// The value of the TResult parameter contains the <see cref="ODataResourceValue"/>.</returns>
-        private static async Task<ODataValue> ReadODataResourceValueAsync(this IJsonReader jsonReader)
+        /// The value of the TResult parameter contains the <see cref="ODataValue"/>.</returns>
+        private static async Task<ODataValue> ReadODataContainerValueAsync(this IJsonReader jsonReader, int maxNestingDepth, int recursionDepth, bool validateNestingDepth)
         {
             Debug.Assert(jsonReader != null, "jsonReader != null");
-
-            await jsonReader.ReadStartObjectAsync()
-                    .ConfigureAwait(false);
-            ODataResourceValue resourceValue = new ODataResourceValue();
-            List<ODataProperty> properties = new List<ODataProperty>();
-
-            while (jsonReader.NodeType != JsonNodeType.EndObject)
+            // The async path mirrors the synchronous state machine, including
+            // source-order materialization and per-container depth accounting.
+            Stack<(ODataValue Value, string PropertyName)> scopes = new Stack<(ODataValue Value, string PropertyName)>();
+            string propertyName = null;
+            while (true)
             {
-                ODataProperty property = new ODataProperty();
-                property.Name = await jsonReader.ReadPropertyNameAsync()
-                    .ConfigureAwait(false);
-                property.Value = await jsonReader.ReadODataValueAsync()
-                    .ConfigureAwait(false);
-                properties.Add(property);
+                if (jsonReader.NodeType == JsonNodeType.StartObject)
+                {
+                    if (validateNestingDepth)
+                    {
+                        ValidationUtils.IncreaseAndValidateRecursionDepth(ref recursionDepth, maxNestingDepth);
+                    }
+
+                    await jsonReader.ReadStartObjectAsync().ConfigureAwait(false);
+                    scopes.Push((new ODataResourceValue { Properties = new List<ODataProperty>() }, propertyName));
+                }
+                else if (jsonReader.NodeType == JsonNodeType.StartArray)
+                {
+                    if (validateNestingDepth)
+                    {
+                        ValidationUtils.IncreaseAndValidateRecursionDepth(ref recursionDepth, maxNestingDepth);
+                    }
+
+                    await jsonReader.ReadStartArrayAsync().ConfigureAwait(false);
+                    scopes.Push((new ODataCollectionValue { Items = new List<object>() }, propertyName));
+                }
+                else
+                {
+                    ODataValue value = jsonReader.NodeType == JsonNodeType.PrimitiveValue
+                        ? await jsonReader.ReadODataPrimitiveValueAsync().ConfigureAwait(false)
+                        : await jsonReader.ReadAsUntypedOrNullValueAsync().ConfigureAwait(false);
+                    AddODataValueToParent(scopes.Peek().Value, propertyName, value);
+                }
+
+                while (jsonReader.NodeType == JsonNodeType.EndObject || jsonReader.NodeType == JsonNodeType.EndArray)
+                {
+                    (ODataValue container, string parentPropertyName) = scopes.Pop();
+                    if (container is ODataResourceValue)
+                    {
+                        await jsonReader.ReadEndObjectAsync().ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await jsonReader.ReadEndArrayAsync().ConfigureAwait(false);
+                    }
+
+                    if (validateNestingDepth)
+                    {
+                        recursionDepth--;
+                    }
+
+                    if (scopes.Count == 0)
+                    {
+                        return container;
+                    }
+
+                    AddODataValueToParent(scopes.Peek().Value, parentPropertyName, container);
+                }
+
+                propertyName = scopes.Peek().Value is ODataResourceValue
+                    ? await jsonReader.ReadPropertyNameAsync().ConfigureAwait(false)
+                    : null;
             }
-
-            resourceValue.Properties = properties;
-
-            await jsonReader.ReadEndObjectAsync()
-                .ConfigureAwait(false);
-
-            return resourceValue;
         }
 
-        /// <summary>
-        /// Asynchronously reads an array value, and materializes
-        /// it as an <see cref="ODataCollectionValue"/>.
-        /// </summary>
-        /// <param name="jsonReader">The <see cref="JsonReader"/> positioned on a StartArray node.</param>
-        /// <returns>A task that represents the asynchronous read operation.
-        /// The value of the TResult parameter contains the <see cref="ODataCollectionValue"/>.</returns>
-        private static async Task<ODataValue> ReadODataCollectionValueAsync(this IJsonReader jsonReader)
+        private static void AddODataValueToParent(ODataValue parent, string propertyName, ODataValue value)
         {
-            Debug.Assert(jsonReader != null, "jsonReader != null");
-
-            await jsonReader.ReadStartArrayAsync()
-                    .ConfigureAwait(false);
-            ODataCollectionValue collectionValue = new ODataCollectionValue();
-            List<object> properties = new List<object>();
-
-            while (jsonReader.NodeType != JsonNodeType.EndArray)
+            if (parent is ODataResourceValue resourceValue)
             {
-                ODataValue odataValue = await jsonReader.ReadODataValueAsync()
-                    .ConfigureAwait(false);
-                properties.Add(odataValue);
+                ((IList<ODataProperty>)resourceValue.Properties).Add(new ODataProperty { Name = propertyName, Value = value });
             }
-
-            collectionValue.Items = properties;
-            await jsonReader.ReadEndArrayAsync()
-                .ConfigureAwait(false);
-
-            return collectionValue;
+            else
+            {
+                ((IList<object>)((ODataCollectionValue)parent).Items).Add(value);
+            }
         }
 
         /// <summary>
