@@ -95,6 +95,160 @@ namespace Microsoft.OData.Tests.JsonLight
             Assert.Equal("sample value", property.Value);
         }
 
+        [Theory]
+        [InlineData(false, "{\"value\":1}", false)]
+        [InlineData(true, "{\"value\":1}", false)]
+        [InlineData(false, "[{}]", false)]
+        [InlineData(true, "[{}]", false)]
+        [InlineData(false, "{\"value\":[{}]}", true)]
+        [InlineData(true, "{\"value\":[{}]}", true)]
+        public async Task ReadTopLevelError_EnforcesConfiguredDepthForArbitraryInnerErrorContainers(bool asynchronous, string propertyValue, bool expectedException)
+        {
+            string payload = "{\"error\":{\"innererror\":{\"payload\":" + propertyValue + "}}}";
+            var messageInfo = new ODataMessageInfo
+            {
+                IsResponse = true,
+                MediaType = JsonLightUtils.JsonLightStreamingMediaType,
+                IsAsync = asynchronous,
+                Model = EdmCoreModel.Instance,
+            };
+            var settings = new ODataMessageReaderSettings();
+            settings.MessageQuotas.MaxNestingDepth = 3;
+            using (var context = new ODataJsonLightInputContext(new StringReader(payload), messageInfo, settings))
+            {
+                var deserializer = new ODataJsonLightErrorDeserializer(context);
+
+                if (expectedException)
+                {
+                    ODataException exception = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => deserializer.ReadTopLevelErrorAsync()) : Assert.Throws<ODataException>(() => deserializer.ReadTopLevelError());
+                    Assert.Equal(Strings.ValidationUtils_RecursionDepthLimitReached(3), exception.Message);
+                }
+                else
+                {
+                    ODataError error = asynchronous ? await deserializer.ReadTopLevelErrorAsync() : deserializer.ReadTopLevelError();
+                    Assert.NotNull(error.InnerError.Properties["payload"]);
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ReadTopLevelError_InheritsInnerErrorDepthAndAcceptsPayloadWhenLimitIsRaised(bool asynchronous)
+        {
+            const string payload = "{\"error\":{\"innererror\":{\"internalexception\":{\"payload\":[{}]}}}}";
+            var messageInfo = new ODataMessageInfo
+            {
+                IsResponse = true,
+                MediaType = JsonLightUtils.JsonLightStreamingMediaType,
+                IsAsync = asynchronous,
+                Model = EdmCoreModel.Instance,
+            };
+            var lowerSettings = new ODataMessageReaderSettings();
+            lowerSettings.MessageQuotas.MaxNestingDepth = 3;
+            using (var lowerContext = new ODataJsonLightInputContext(new StringReader(payload), messageInfo, lowerSettings))
+            {
+                var lowerDeserializer = new ODataJsonLightErrorDeserializer(lowerContext);
+                ODataException exception = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => lowerDeserializer.ReadTopLevelErrorAsync()) : Assert.Throws<ODataException>(() => lowerDeserializer.ReadTopLevelError());
+                Assert.Equal(Strings.ValidationUtils_RecursionDepthLimitReached(3), exception.Message);
+            }
+
+            var raisedSettings = new ODataMessageReaderSettings();
+            raisedSettings.MessageQuotas.MaxNestingDepth = 4;
+            using (var raisedContext = new ODataJsonLightInputContext(new StringReader(payload), messageInfo, raisedSettings))
+            {
+                var raisedDeserializer = new ODataJsonLightErrorDeserializer(raisedContext);
+
+                ODataError error = asynchronous ? await raisedDeserializer.ReadTopLevelErrorAsync() : raisedDeserializer.ReadTopLevelError();
+
+                var collection = Assert.IsType<ODataCollectionValue>(error.InnerError.InnerError.Properties["payload"]);
+                Assert.Empty(Assert.IsType<ODataResourceValue>(Assert.Single(collection.Items)).Properties);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ReadTopLevelError_AcceptsPrimitiveAndNullPropertiesAtConfiguredBoundary(bool asynchronous)
+        {
+            const string payload = "{\"error\":{\"innererror\":{\"primitive\":1,\"nothing\":null}}}";
+            var messageInfo = new ODataMessageInfo
+            {
+                IsResponse = true,
+                MediaType = JsonLightUtils.JsonLightStreamingMediaType,
+                IsAsync = asynchronous,
+                Model = EdmCoreModel.Instance,
+            };
+            var settings = new ODataMessageReaderSettings();
+            settings.MessageQuotas.MaxNestingDepth = 1;
+            using (var context = new ODataJsonLightInputContext(new StringReader(payload), messageInfo, settings))
+            {
+                var deserializer = new ODataJsonLightErrorDeserializer(context);
+
+                ODataError error = asynchronous ? await deserializer.ReadTopLevelErrorAsync() : deserializer.ReadTopLevelError();
+
+                Assert.Equal(1, Assert.IsType<ODataPrimitiveValue>(error.InnerError.Properties["primitive"]).Value);
+                Assert.IsType<ODataNullValue>(error.InnerError.Properties["nothing"]);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ReadTopLevelError_EnforcesDepthWhenReplacingArbitraryInnerErrorProperty(bool asynchronous)
+        {
+            const string payload = "{\"error\":{\"innererror\":{\"ns.payload\":1,\"@ns.payload\":{\"value\":[{}]}}}}";
+            var messageInfo = new ODataMessageInfo
+            {
+                IsResponse = true,
+                MediaType = JsonLightUtils.JsonLightStreamingMediaType,
+                IsAsync = asynchronous,
+                Model = EdmCoreModel.Instance,
+            };
+            var settings = new ODataMessageReaderSettings();
+            settings.MessageQuotas.MaxNestingDepth = 3;
+            using (var context = new ODataJsonLightInputContext(new StringReader(payload), messageInfo, settings))
+            {
+                var deserializer = new ODataJsonLightErrorDeserializer(context);
+
+                ODataException exception = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => deserializer.ReadTopLevelErrorAsync()) : Assert.Throws<ODataException>(() => deserializer.ReadTopLevelError());
+
+                Assert.Equal(Strings.ValidationUtils_RecursionDepthLimitReached(3), exception.Message);
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ReadTopLevelError_PreservesBoundaryValuesSiblingContainersAndDuplicateReplacement(bool asynchronous)
+        {
+            const string payload = "{\"error\":{\"innererror\":{\"first\":[{}],\"second\":[{}],\"primitive\":1,\"nothing\":null,\"ns.duplicate\":{\"old\":{}},\"@ns.duplicate\":[{}],\"mixed\":[{\"value\":null},2]}}}";
+            var messageInfo = new ODataMessageInfo
+            {
+                IsResponse = true,
+                MediaType = JsonLightUtils.JsonLightStreamingMediaType,
+                IsAsync = asynchronous,
+                Model = EdmCoreModel.Instance,
+            };
+            var settings = new ODataMessageReaderSettings();
+            settings.MessageQuotas.MaxNestingDepth = 3;
+            using (var context = new ODataJsonLightInputContext(new StringReader(payload), messageInfo, settings))
+            {
+                var deserializer = new ODataJsonLightErrorDeserializer(context);
+
+                ODataError error = asynchronous ? await deserializer.ReadTopLevelErrorAsync() : deserializer.ReadTopLevelError();
+
+                Assert.Empty(Assert.IsType<ODataResourceValue>(Assert.Single(Assert.IsType<ODataCollectionValue>(error.InnerError.Properties["first"]).Items)).Properties);
+                Assert.Empty(Assert.IsType<ODataResourceValue>(Assert.Single(Assert.IsType<ODataCollectionValue>(error.InnerError.Properties["second"]).Items)).Properties);
+                Assert.Equal(1, Assert.IsType<ODataPrimitiveValue>(error.InnerError.Properties["primitive"]).Value);
+                Assert.IsType<ODataNullValue>(error.InnerError.Properties["nothing"]);
+                Assert.Empty(Assert.IsType<ODataResourceValue>(Assert.Single(Assert.IsType<ODataCollectionValue>(error.InnerError.Properties["ns.duplicate"]).Items)).Properties);
+                var mixed = Assert.IsType<ODataCollectionValue>(error.InnerError.Properties["mixed"]).Items;
+                Assert.Null(Assert.Single(Assert.IsType<ODataResourceValue>(mixed.ElementAt(0)).Properties).Value);
+                Assert.Equal(2, Assert.IsType<ODataPrimitiveValue>(mixed.ElementAt(1)).Value);
+            }
+        }
+
         [Fact]
         public void ReadExtendedInnerError()
         {

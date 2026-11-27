@@ -7,6 +7,7 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using Microsoft.OData.Edm;
 using Xunit;
 
@@ -16,6 +17,130 @@ namespace Microsoft.OData.Tests
 
     public class ODataMessageReaderTests
     {
+        [Theory]
+        [InlineData(false, 0, "null")]
+        [InlineData(true, 0, "null")]
+        [InlineData(false, 1, "null")]
+        [InlineData(true, 1, "null")]
+        [InlineData(false, 2, "null")]
+        [InlineData(true, 2, "null")]
+        [InlineData(false, 16, "null")]
+        [InlineData(true, 16, "null")]
+        [InlineData(false, 0, "object")]
+        [InlineData(true, 0, "object")]
+        [InlineData(false, 0, "array")]
+        [InlineData(true, 0, "array")]
+        public async Task ReadError_ConsumesNestedValuesFromResponseMessages(bool asynchronous, int depth, string leaf)
+        {
+            string value;
+            switch (leaf)
+            {
+                case "object": value = "{}"; break;
+                case "array": value = "[]"; break;
+                case "null": value = "null"; break;
+                default: throw new ArgumentException("Unknown leaf value.", nameof(leaf));
+            }
+
+            for (int index = 0; index < depth; index++)
+            {
+                value = index % 2 == 0 ? "{\"value\":" + value + "}" : "[" + value + "]";
+            }
+
+            string payload = "{\"error\":{\"code\":\"example\",\"message\":\"message\",\"innererror\":{\"payload\":" + value + ",\"after\":\"complete\"}}}";
+            IODataResponseMessage response = new InMemoryMessage { Stream = new MemoryStream(Encoding.UTF8.GetBytes(payload)), StatusCode = 200 };
+            response.SetHeader("Content-Type", "application/json");
+            using (var reader = new ODataMessageReader(response, new ODataMessageReaderSettings()))
+            {
+                var error = asynchronous ? await reader.ReadErrorAsync() : reader.ReadError();
+
+                Assert.Equal("example", error.ErrorCode);
+                Assert.Equal("message", error.Message);
+                Assert.NotNull(error.InnerError);
+                ODataValue result = error.InnerError.Properties["payload"];
+                for (int index = depth - 1; index >= 0; index--)
+                {
+                    if (index % 2 == 0)
+                    {
+                        var property = Assert.Single(Assert.IsType<ODataResourceValue>(result).Properties);
+                        Assert.Equal("value", property.Name);
+                        result = property.ODataValue;
+                    }
+                    else
+                    {
+                        result = Assert.IsAssignableFrom<ODataValue>(Assert.Single(Assert.IsType<ODataCollectionValue>(result).Items));
+                    }
+                }
+
+                if (leaf == "object")
+                {
+                    Assert.Empty(Assert.IsType<ODataResourceValue>(result).Properties);
+                }
+                else if (leaf == "array")
+                {
+                    Assert.Empty(Assert.IsType<ODataCollectionValue>(result).Items);
+                }
+                else
+                {
+                    Assert.IsType<ODataNullValue>(result);
+                }
+
+                Assert.Equal("complete", Assert.IsType<ODataPrimitiveValue>(error.InnerError.Properties["after"]).Value);
+            }
+        }
+
+        [Theory]
+        [InlineData(false, 3, 1, "null", false)]
+        [InlineData(true, 3, 1, "null", false)]
+        [InlineData(false, 3, 2, "null", false)]
+        [InlineData(true, 3, 2, "null", false)]
+        [InlineData(false, 3, 3, "null", true)]
+        [InlineData(true, 3, 3, "null", true)]
+        [InlineData(false, 3, 1, "object", false)]
+        [InlineData(true, 3, 1, "object", false)]
+        [InlineData(false, 3, 2, "object", true)]
+        [InlineData(true, 3, 2, "object", true)]
+        [InlineData(false, 3, 1, "array", false)]
+        [InlineData(true, 3, 1, "array", false)]
+        [InlineData(false, 3, 2, "array", true)]
+        [InlineData(true, 3, 2, "array", true)]
+        [InlineData(false, 4, 3, "null", false)]
+        [InlineData(true, 4, 3, "null", false)]
+        public async Task ReadError_EnforcesConfiguredNestingDepthForResponseMessages(bool asynchronous, int maxNestingDepth, int depth, string leaf, bool expectedException)
+        {
+            string value;
+            switch (leaf)
+            {
+                case "object": value = "{}"; break;
+                case "array": value = "[]"; break;
+                case "null": value = "null"; break;
+                default: throw new ArgumentException("Unknown leaf value.", nameof(leaf));
+            }
+
+            for (int index = 0; index < depth; index++)
+            {
+                value = index % 2 == 0 ? "{\"value\":" + value + "}" : "[" + value + "]";
+            }
+
+            string payload = "{\"error\":{\"code\":\"example\",\"message\":\"message\",\"innererror\":{\"payload\":" + value + ",\"after\":\"complete\"}}}";
+            IODataResponseMessage response = new InMemoryMessage { Stream = new MemoryStream(Encoding.UTF8.GetBytes(payload)), StatusCode = 200 };
+            response.SetHeader("Content-Type", "application/json");
+            var settings = new ODataMessageReaderSettings();
+            settings.MessageQuotas.MaxNestingDepth = maxNestingDepth;
+            using (var reader = new ODataMessageReader(response, settings))
+            {
+                if (expectedException)
+                {
+                    ODataException exception = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => reader.ReadErrorAsync()) : Assert.Throws<ODataException>(() => reader.ReadError());
+                    Assert.Equal(Strings.ValidationUtils_RecursionDepthLimitReached(maxNestingDepth), exception.Message);
+                }
+                else
+                {
+                    ODataError error = asynchronous ? await reader.ReadErrorAsync() : reader.ReadError();
+                    Assert.Equal("complete", Assert.IsType<ODataPrimitiveValue>(error.InnerError.Properties["after"]).Value);
+                }
+            }
+        }
+
         [Fact]
         public void CreateMessageReaderShouldNotSetAnnotationFilterWhenODataAnnotationsIsNotSetOnPreferenceAppliedHeader()
         {
