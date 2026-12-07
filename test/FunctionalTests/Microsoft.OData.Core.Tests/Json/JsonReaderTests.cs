@@ -6,7 +6,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -161,7 +160,7 @@ namespace Microsoft.OData.Tests.Json
             {
                 if (this.NodeType == JsonNodeType.StartObject || this.NodeType == JsonNodeType.StartArray)
                 {
-                    this.SyncCallDepths.Add(new StackTrace().FrameCount);
+                    this.SyncCallDepths.Add(Environment.StackTrace.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).Length);
                 }
 
                 return base.Read();
@@ -171,7 +170,7 @@ namespace Microsoft.OData.Tests.Json
             {
                 if (this.NodeType == JsonNodeType.StartObject || this.NodeType == JsonNodeType.StartArray)
                 {
-                    this.AsyncCallDepths.Add(new StackTrace().FrameCount);
+                    this.AsyncCallDepths.Add(Environment.StackTrace.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).Length);
                 }
 
                 if (this.yieldReads)
