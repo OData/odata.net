@@ -326,11 +326,11 @@ namespace Microsoft.OData.JsonLight
                 default:
                     if (!innerError.Properties.ContainsKey(propertyName))
                     {
-                        innerError.Properties.Add(propertyName, this.JsonReader.ReadODataValue());
+                        innerError.Properties.Add(propertyName, this.JsonReader.ReadODataValue(this.MessageReaderSettings.MessageQuotas.MaxNestingDepth, recursionDepth));
                     }
                     else
                     {
-                        innerError.Properties[propertyName] = this.JsonReader.ReadODataValue();
+                        innerError.Properties[propertyName] = this.JsonReader.ReadODataValue(this.MessageReaderSettings.MessageQuotas.MaxNestingDepth, recursionDepth);
                     }
 
                     break;
@@ -709,12 +709,11 @@ namespace Microsoft.OData.JsonLight
                 default:
                     if (!innerError.Properties.ContainsKey(propertyName))
                     {
-                        innerError.Properties.Add(propertyName, await this.JsonReader.ReadODataValueAsync().ConfigureAwait(false));
+                        innerError.Properties.Add(propertyName, await this.JsonReader.ReadODataValueAsync(this.MessageReaderSettings.MessageQuotas.MaxNestingDepth, recursionDepth).ConfigureAwait(false));
                     }
                     else
                     {
-                        innerError.Properties[propertyName] = await this.JsonReader.ReadODataValueAsync()
-                            .ConfigureAwait(false);
+                        innerError.Properties[propertyName] = await this.JsonReader.ReadODataValueAsync(this.MessageReaderSettings.MessageQuotas.MaxNestingDepth, recursionDepth).ConfigureAwait(false);
                     }
 
                     break;
