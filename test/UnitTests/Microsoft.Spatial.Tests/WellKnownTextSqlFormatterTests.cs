@@ -6,6 +6,7 @@
 
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Microsoft.Spatial.Tests
@@ -37,6 +38,156 @@ namespace Microsoft.Spatial.Tests
             var point = nullPipelineFormatter.Read<GeometryPoint>(new StringReader("POINT(12345 567890)"));
             Assert.Equal(12345, point.X);
             Assert.Equal(567890, point.Y);
+        }
+
+        [Fact]
+        public async Task DistinctParsedCoordinateSystemsAreCollectable()
+        {
+            int firstId = 720000000;
+            int count = 300;
+            WeakReference<CoordinateSystem>[] references = await Task.Run(() =>
+            {
+                CoordinateSystem[] coordinateSystems = new CoordinateSystem[count];
+                WeakReference<CoordinateSystem>[] weakReferences = new WeakReference<CoordinateSystem>[count];
+                for (int i = 0; i < count; i++)
+                {
+                    GeographyPoint point = this.d4Formatter.Read<GeographyPoint>(
+                        new StringReader($"SRID={firstId + i};POINT(1 2)"));
+                    coordinateSystems[i] = point.CoordinateSystem;
+                    weakReferences[i] = new WeakReference<CoordinateSystem>(point.CoordinateSystem);
+                }
+
+                GC.KeepAlive(coordinateSystems);
+                return weakReferences;
+            });
+
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            Assert.All(references, reference => Assert.False(reference.TryGetTarget(out _)));
+            int removed = CoordinateSystem.PruneDeadReferencesForTesting();
+
+            Assert.True(removed >= count);
+            for (int i = 0; i < count; i++)
+            {
+                Assert.False(CoordinateSystem.IsReferenceRegisteredForTesting(firstId + i, CoordinateSystem.Topology.Geography));
+            }
+        }
+
+        [Fact]
+        public void MalformedWktAfterSridDoesNotRetainCoordinateSystem()
+        {
+            int id = 720010000;
+
+            Assert.ThrowsAny<Exception>(() => this.d4Formatter.Read<GeographyPoint>(
+                new StringReader($"SRID={id};TRASH")));
+
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            CoordinateSystem.PruneDeadReferencesForTesting();
+
+            Assert.False(CoordinateSystem.IsReferenceRegisteredForTesting(id, CoordinateSystem.Topology.Geography));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(" ")]
+        [InlineData("\t\r\n")]
+        [InlineData("POINT(")]
+        public async Task InvalidWktAfterSridDoesNotRetainCoordinateSystem(string wkt)
+        {
+            int id = 720010004 + wkt.Length;
+
+            await Task.Run(() =>
+            {
+                Assert.ThrowsAny<Exception>(() => this.d4Formatter.Read<Geography>(
+                    new StringReader($"SRID={id};{wkt}")));
+            });
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            CoordinateSystem.PruneDeadReferencesForTesting();
+
+            Assert.False(CoordinateSystem.IsReferenceRegisteredForTesting(
+                id,
+                CoordinateSystem.Topology.Geography));
+        }
+
+        [Fact]
+        public async Task ParsedCoordinateSystemDoesNotRemainStronglyRooted()
+        {
+            int id = 720010003;
+            WeakReference<CoordinateSystem> reference = await Task.Run(() =>
+            {
+                GeographyPoint point = this.d4Formatter.Read<GeographyPoint>(
+                    new StringReader($"SRID={id};POINT(1 2)"));
+                return new WeakReference<CoordinateSystem>(point.CoordinateSystem);
+            });
+
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+
+            Assert.False(reference.TryGetTarget(out _));
+        }
+
+        [Fact]
+        public async Task GeometryParsingUsesSameWeakRetentionPolicy()
+        {
+            int id = 720010001;
+            WeakReference<CoordinateSystem> reference = await Task.Run(() =>
+            {
+                GeometryPoint point = this.d4Formatter.Read<GeometryPoint>(
+                    new StringReader($"SRID={id};POINT(1 2)"));
+                return new WeakReference<CoordinateSystem>(point.CoordinateSystem);
+            });
+
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            Assert.False(reference.TryGetTarget(out _));
+            CoordinateSystem.PruneDeadReferencesForTesting();
+
+            Assert.False(CoordinateSystem.IsReferenceRegisteredForTesting(id, CoordinateSystem.Topology.Geometry));
+            GeometryPoint later = this.d4Formatter.Read<GeometryPoint>(
+                new StringReader($"SRID={id};POINT(1 2)"));
+            Assert.Equal(id, later.CoordinateSystem.EpsgId);
+            Assert.Equal(1, later.X);
+            Assert.Equal(2, later.Y);
+        }
+
+        [Fact]
+        public void RepeatedParsedSridKeepsOneLiveCoordinateSystem()
+        {
+            int id = 720010002;
+            GeographyPoint first = this.d4Formatter.Read<GeographyPoint>(
+                new StringReader($"SRID={id};POINT(1 2)"));
+            GeographyPoint second = this.d4Formatter.Read<GeographyPoint>(
+                new StringReader($"SRID={id};POINT(3 4)"));
+
+            Assert.Same(first.CoordinateSystem, second.CoordinateSystem);
+            GC.KeepAlive(first);
+            GC.KeepAlive(second);
+        }
+
+        [Fact]
+        public void ValidSridResponsesPreserveTypeCoordinatesAndTopology()
+        {
+            GeographyPoint geography = this.d4Formatter.Read<GeographyPoint>(
+                new StringReader("SRID=720010010;POINT(10 20)"));
+            GeometryPoint geometry = this.d4Formatter.Read<GeometryPoint>(
+                new StringReader("SRID=720010010;POINT(10 20)"));
+
+            Assert.Equal(720010010, geography.CoordinateSystem.EpsgId);
+            Assert.True(geography.CoordinateSystem.TopologyIs(CoordinateSystem.Topology.Geography));
+            Assert.Equal(20, geography.Latitude);
+            Assert.Equal(10, geography.Longitude);
+            Assert.Equal(720010010, geometry.CoordinateSystem.EpsgId);
+            Assert.True(geometry.CoordinateSystem.TopologyIs(CoordinateSystem.Topology.Geometry));
+            Assert.Equal(10, geometry.X);
+            Assert.Equal(20, geometry.Y);
+            Assert.NotSame(geography.CoordinateSystem, geometry.CoordinateSystem);
         }
         
         private void ReadPointTest(string input, PositionData expected, CoordinateSystem expectedCoordinateSystem = null)
