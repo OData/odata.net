@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Microsoft.OData.Tests.UriParser;
 using Microsoft.OData.Tests.UriParser.Binders;
 using Microsoft.OData.UriParser;
@@ -806,6 +807,207 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             parser.Settings.MaximumExpansionDepth = 1;
             Action parse = () => parser.ParseSelectAndExpand();
             parse.Throws<ODataException>(Error.Format(SRResources.UriParser_ExpandDepthExceeded, 2, 1));
+        }
+
+        [Fact]
+        public void MaxExpandDepthSettingShouldBeEnforcedBeforeParsingNestedOptions()
+        {
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?$expand=MyDog($expand=MyPeople($filter=))"));
+            parser.Settings.MaximumExpansionDepth = 1;
+
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_ExpandDepthExceeded, 2, 1));
+        }
+
+        [Fact]
+        public void DefaultMaxExpandDepthAllowsNestedExpand()
+        {
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?$expand=MyDog($expand=MyPeople($expand=MyDog))"));
+
+            SelectExpandClause result = parser.ParseSelectAndExpand();
+
+            Assert.Single(result.SelectedItems);
+        }
+
+        [Fact]
+        public void ConfiguredMaxExpandDepthRejectsExpansionAtSelectExpandDepthBoundary()
+        {
+            int maximumExpansionDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth;
+            string query = BuildNestedExpandQuery(maximumExpansionDepth + 1);
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?" + query));
+            parser.Settings.MaximumExpansionDepth = maximumExpansionDepth;
+
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            parse.Throws<ODataException>(
+                Error.Format(
+                    SRResources.UriParser_ExpandDepthExceeded,
+                    maximumExpansionDepth + 1,
+                    maximumExpansionDepth));
+        }
+
+        [Fact]
+        public void RepeatedExpandTermsPreserveNormalizedDepthValidation()
+        {
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?$expand=MyDog,MyDog($expand=MyPeople)"));
+            parser.Settings.MaximumExpansionDepth = 2;
+            parser.Settings.MaximumExpansionCount = 2;
+
+            SelectExpandClause result = parser.ParseSelectAndExpand();
+
+            ExpandedNavigationSelectItem expandedDog = Assert.IsType<ExpandedNavigationSelectItem>(Assert.Single(result.SelectedItems));
+            Assert.Single(expandedDog.SelectAndExpand.SelectedItems);
+        }
+
+        [Fact]
+        public void MultipleExpandBranchesUseDepthLimitIndependently()
+        {
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?$expand=MyDog($expand=MyPeople),MyLions($expand=Friends)"));
+            parser.Settings.MaximumExpansionDepth = 2;
+
+            SelectExpandClause result = parser.ParseSelectAndExpand();
+
+            Assert.Equal(2, result.SelectedItems.Count());
+        }
+
+        [Fact]
+        public void MultipleExpandBranchesCanEachReachMaximumSelectExpandDepth()
+        {
+            int maximumExpansionDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1;
+            string dogBranch = BuildNestedExpandPath(
+                maximumExpansionDepth,
+                level => level % 2 == 0 ? "MyDog" : "MyPeople");
+            string lionBranch = BuildNestedExpandPath(
+                maximumExpansionDepth,
+                level => level == 0 ? "MyLions" : "Friends");
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri($"http://host/People?$expand={dogBranch},{lionBranch}"));
+            parser.Settings.MaximumExpansionDepth = maximumExpansionDepth;
+
+            SelectExpandClause result = parser.ParseSelectAndExpand();
+
+            Assert.Equal(2, result.SelectedItems.Count());
+        }
+
+        [Fact]
+        public void CyclicExpandAtMaximumSelectExpandDepthParsesSuccessfully()
+        {
+            int queryDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1;
+            string query = BuildNestedExpandQuery(queryDepth);
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?" + query));
+            parser.Settings.MaximumExpansionDepth = queryDepth;
+
+            SelectExpandClause result = parser.ParseSelectAndExpand();
+
+            Assert.Single(result.SelectedItems);
+        }
+
+        [Fact]
+        public void CyclicExpandBeyondMaximumSelectExpandDepthIsRejected()
+        {
+            int queryDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 2;
+            string query = BuildNestedExpandQuery(queryDepth);
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?" + query));
+            parser.Settings.MaximumExpansionDepth = queryDepth;
+
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$expand", ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1, ODataUriParserSettings.DefaultMaximumSelectExpandDepth));
+        }
+
+        [Fact]
+        public void MultipleExpandBranchesUseSelectExpandDepthIndependentlyButRejectAnExceededBranch()
+        {
+            int maximumExpansionDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1;
+            string dogBranch = BuildNestedExpandPath(
+                maximumExpansionDepth,
+                level => level % 2 == 0 ? "MyDog" : "MyPeople");
+            string lionBranchExceeded = BuildNestedExpandPath(
+                maximumExpansionDepth + 1,
+                level => level == 0 ? "MyLions" : "Friends");
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri($"http://host/People?$expand={dogBranch},{lionBranchExceeded}"));
+            parser.Settings.MaximumExpansionDepth = maximumExpansionDepth + 1;
+
+            Action limitedParse = () => parser.ParseSelectAndExpand();
+            limitedParse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$expand", ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1, ODataUriParserSettings.DefaultMaximumSelectExpandDepth));
+        }
+
+        [Fact]
+        public void LowExpandDepthLimitStopsAtDepthExceededBeforeParsingRemainingLevels()
+        {
+            int queryDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1;
+            string query = BuildNestedExpandQuery(queryDepth);
+
+            ODataUriParser limitedParser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?" + query));
+            limitedParser.Settings.MaximumExpansionDepth = 10;
+
+            Action limitedParse = () => limitedParser.ParseSelectAndExpand();
+            limitedParse.Throws<ODataException>(Error.Format(SRResources.UriParser_ExpandDepthExceeded, 11, 10));
+
+            ODataUriParser completeParser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?" + query));
+            completeParser.Settings.MaximumExpansionDepth = queryDepth;
+
+            SelectExpandClause completeResult = completeParser.ParseSelectAndExpand();
+            Assert.Single(completeResult.SelectedItems);
+        }
+
+        [Fact]
+        public void IntermediateExpandDepthLimitStopsAtDepthExceededBeforeParsingRemainingLevels()
+        {
+            int queryDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1;
+            int maximumExpansionDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth - 1;
+            string query = BuildNestedExpandQuery(queryDepth);
+
+            ODataUriParser limitedParser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?" + query));
+            limitedParser.Settings.MaximumExpansionDepth = maximumExpansionDepth;
+
+            Action limitedParse = () => limitedParser.ParseSelectAndExpand();
+            limitedParse.Throws<ODataException>(Error.Format(SRResources.UriParser_ExpandDepthExceeded, maximumExpansionDepth + 1, maximumExpansionDepth));
+
+            ODataUriParser completeParser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?" + query));
+            completeParser.Settings.MaximumExpansionDepth = queryDepth;
+
+            SelectExpandClause completeResult = completeParser.ParseSelectAndExpand();
+            Assert.Single(completeResult.SelectedItems);
         }
 
         [Fact]
@@ -2209,6 +2411,106 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
         }
 
         [Fact]
+        public void DefaultMaximumSelectExpandDepthRejectsDeeperNestedSelect()
+        {
+            // Arrange
+            string query = BuildNestedSelectQuery(ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1);
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel, new Uri("http://host/"), new Uri("http://host/People?" + query));
+
+            // Act
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            // Assert
+            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$select", ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1, ODataUriParserSettings.DefaultMaximumSelectExpandDepth));
+        }
+
+        [Fact]
+        public void DefaultMaximumSelectExpandDepthAllowsSyntacticParsingAtLimit()
+        {
+            // Arrange
+            string query = BuildNestedSelectQuery(ODataUriParserSettings.DefaultMaximumSelectExpandDepth);
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel, new Uri("http://host/"), new Uri("http://host/People?" + query));
+
+            // Act
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            // Assert
+            parse.Throws<ODataException>(
+                Error.Format(SRResources.MetadataBinder_PropertyNotDeclared, "Fully.Qualified.Namespace.Address", "MyAddress"));
+        }
+
+        [Fact]
+        public void DefaultMaximumSelectExpandDepthRejectsDeeperMixedNesting()
+        {
+            // Arrange
+            const int expandNestingDepth = 60;
+            int selectNestingDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth - expandNestingDepth + 1;
+            string query = BuildNestedSelectExpandQuery(expandNestingDepth, selectNestingDepth);
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel, new Uri("http://host/"), new Uri("http://host/People?" + query));
+
+            // Act
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            // Assert
+            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$select", ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1, ODataUriParserSettings.DefaultMaximumSelectExpandDepth));
+        }
+
+        [Fact]
+        public void DefaultMaximumSelectExpandDepthAllowsMixedNestingAtLimit()
+        {
+            // Arrange
+            const int expandNestingDepth = 60;
+            int selectNestingDepth = ODataUriParserSettings.DefaultMaximumSelectExpandDepth - expandNestingDepth;
+            string query = BuildNestedSelectExpandQuery(expandNestingDepth, selectNestingDepth);
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel, new Uri("http://host/"), new Uri("http://host/People?" + query));
+
+            // Act
+            ODataException exception = Assert.Throws<ODataException>(() => parser.ParseSelectAndExpand());
+
+            // Assert
+            Assert.DoesNotContain(
+                Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$select", ODataUriParserSettings.DefaultMaximumSelectExpandDepth + 1, ODataUriParserSettings.DefaultMaximumSelectExpandDepth),
+                exception.Message);
+        }
+
+        [Fact]
+        public void ConfiguredMaximumSelectExpandDepthRejectsMixedNesting()
+        {
+            // Arrange
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel,
+                new Uri("http://host/"),
+                new Uri("http://host/People?$expand=MyDog($expand=MyPeople($select=MyAddress($select=City)))"));
+            parser.Settings.MaximumSelectExpandDepth = 2;
+
+            // Act
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            // Assert
+            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$select", 3, 2));
+        }
+
+        [Fact]
+        public void ShallowUnknownNestedSelectReachesMetadataBinding()
+        {
+            // Arrange
+            ODataUriParser parser = new ODataUriParser(
+                HardCodedTestModel.TestModel, new Uri("http://host/"),
+                new Uri("http://host/People?$select=NonExistingProperty($select=OtherProperty)"));
+
+            // Act
+            Action parse = () => parser.ParseSelectAndExpand();
+
+            // Assert
+            parse.Throws<ODataException>(
+                Error.Format(SRResources.MetadataBinder_PropertyNotDeclared, "Fully.Qualified.Namespace.Person", "NonExistingProperty"));
+        }
+
+        [Fact]
         public void SelectWithNestedWildcardWorks()
         {
             // Arrange
@@ -2613,6 +2915,61 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             // todo: run this for each OData version
             selectExpandClause.GetSelectExpandPaths(ODataVersion.V4, out selectClause, out expandClause);
             return expandClause;
+        }
+
+        #endregion
+
+        #region Max Expansion Depth Helpers
+        private static string BuildNestedSelectQuery(int nestingDepth)
+        {
+            StringBuilder query = new StringBuilder("$select=MyAddress");
+            for (int level = 0; level < nestingDepth; level++)
+            {
+                query.Append("($select=MyAddress");
+            }
+
+            query.Append(')', nestingDepth);
+            return query.ToString();
+        }
+
+        private static string BuildNestedSelectExpandQuery(int expandNestingDepth, int selectNestingDepth)
+        {
+            StringBuilder query = new StringBuilder("$expand=MyDog");
+            for (int level = 0; level < expandNestingDepth; level++)
+            {
+                query.Append("($expand=MyDog");
+            }
+
+            for (int level = 0; level < selectNestingDepth; level++)
+            {
+                query.Append("($select=MyAddress");
+            }
+
+            query.Append(')', expandNestingDepth + selectNestingDepth);
+            return query.ToString();
+        }
+
+        private static string BuildNestedExpandQuery(int depth)
+        {
+            return "$expand=" + BuildNestedExpandPath(
+                depth,
+                level => level % 2 == 0 ? "MyDog" : "MyPeople");
+        }
+
+        private static string BuildNestedExpandPath(int depth, Func<int, string> navigationPropertyAtLevel)
+        {
+            StringBuilder query = new StringBuilder();
+            for (int level = 0; level < depth; level++)
+            {
+                query.Append(navigationPropertyAtLevel(level));
+                if (level < depth - 1)
+                {
+                    query.Append("($expand=");
+                }
+            }
+
+            query.Append(')', depth - 1);
+            return query.ToString();
         }
 
         #endregion

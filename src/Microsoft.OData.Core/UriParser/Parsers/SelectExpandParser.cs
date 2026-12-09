@@ -48,6 +48,16 @@ namespace Microsoft.OData.UriParser
         private readonly bool enableCaseInsensitiveBuiltinIdentifier;
 
         /// <summary>
+        /// The expansion depth carried from a parent parser, or zero for a top-level parser.
+        /// </summary>
+        private readonly int currentExpansionDepth;
+
+        /// <summary>
+        /// The combined select and expand nesting depth carried from a parent parser.
+        /// </summary>
+        private readonly int currentSelectExpandDepth;
+
+        /// <summary>
         /// Object to handle the parsing of any nested select/expand options that we discover.
         /// </summary>
         private SelectExpandOptionParser selectExpandOptionParser;
@@ -95,8 +105,8 @@ namespace Microsoft.OData.UriParser
             this.MaxFilterDepth = maxRecursiveDepth;
             this.MaxOrderByDepth = maxRecursiveDepth;
             this.MaxSearchDepth = maxRecursiveDepth;
+            this.MaxApplyExpandDepth = maxRecursiveDepth;
             this.MaxAggregateDepth = ODataUriParserSettings.DefaultAggregateLimit;
-            this.MaxSelectExpandDepth = maxRecursiveDepth;
 
             // Sets up our lexer. We don't turn useSemicolonDelimiter on since the parsing code for expand options,
             // which is the only thing that needs it, is in a different class that uses it's own lexer.
@@ -142,6 +152,48 @@ namespace Microsoft.OData.UriParser
             this.parentStructuredType = parentStructuredType;
         }
 
+        private SelectExpandParser(
+            IEdmModel model,
+            ODataUriResolver resolver,
+            ReadOnlyMemory<char> clauseToParse,
+            IEdmStructuredType parentStructuredType,
+            int maxRecursiveDepth,
+            bool enableCaseInsensitiveBuiltinIdentifier,
+            bool enableNoDollarQueryOptions,
+            int currentExpansionDepth,
+            int currentSelectExpandDepth)
+            : this(model, resolver, clauseToParse, parentStructuredType, maxRecursiveDepth, enableCaseInsensitiveBuiltinIdentifier, enableNoDollarQueryOptions)
+        {
+            this.currentExpansionDepth = currentExpansionDepth;
+            this.currentSelectExpandDepth = currentSelectExpandDepth;
+        }
+
+        /// <summary>
+        /// Creates a parser for a nested select or expand expression.
+        /// </summary>
+        internal static SelectExpandParser CreateNestedParser(
+            IEdmModel model,
+            ODataUriResolver resolver,
+            ReadOnlyMemory<char> clauseToParse,
+            IEdmStructuredType parentStructuredType,
+            int maxRecursiveDepth,
+            bool enableCaseInsensitiveBuiltinIdentifier,
+            bool enableNoDollarQueryOptions,
+            int currentExpansionDepth,
+            int currentSelectExpandDepth)
+        {
+            return new SelectExpandParser(
+                model,
+                resolver,
+                clauseToParse,
+                parentStructuredType,
+                maxRecursiveDepth,
+                enableCaseInsensitiveBuiltinIdentifier,
+                enableNoDollarQueryOptions,
+                currentExpansionDepth,
+                currentSelectExpandDepth);
+        }
+
         /// <summary>
         /// Gets the parser for inner select/expand options.
         /// </summary>
@@ -151,18 +203,23 @@ namespace Microsoft.OData.UriParser
             {
                 if (this.selectExpandOptionParser == null)
                 {
+                    int expansionDepth = this.currentExpansionDepth == 0 && !this.isSelect ? 1 : this.currentExpansionDepth;
                     this.selectExpandOptionParser = new SelectExpandOptionParser(
                         this.model,
                         this.resolver,
                         this.parentStructuredType,
                         this.maxRecursiveDepth,
                         this.enableCaseInsensitiveBuiltinIdentifier,
-                        this.enableNoDollarQueryOptions)
+                        this.enableNoDollarQueryOptions,
+                        expansionDepth,
+                        this.currentSelectExpandDepth)
                     {
                         MaxFilterDepth = MaxFilterDepth,
                         MaxOrderByDepth = MaxOrderByDepth,
                         MaxSearchDepth = MaxSearchDepth,
+                        MaxApplyExpandDepth = MaxApplyExpandDepth,
                         MaxAggregateDepth = MaxAggregateDepth,
+                        MaxExpansionDepth = MaxExpansionDepth,
                         MaxSelectExpandDepth = MaxSelectExpandDepth
                     };
                 }
@@ -192,14 +249,24 @@ namespace Microsoft.OData.UriParser
         internal int MaxSearchDepth { get; set; }
 
         /// <summary>
+        /// The maximum allowed nesting depth for expand(...) transformations within $apply clauses.
+        /// </summary>
+        internal int MaxApplyExpandDepth { get; set; }
+
+        /// <summary>
         /// The maximum depth for aggregate expressions nested in $expand.
         /// </summary>
         internal int MaxAggregateDepth { get; set; }
 
         /// <summary>
-        /// The maximum allowed nesting depth for nested $expand and expand(...) within $apply clauses.
+        /// The maximum depth of the tree that results from parsing $expand.
         /// </summary>
-        internal int MaxSelectExpandDepth { get; set; }
+        internal int MaxExpansionDepth { get; set; } = ODataUriParserSettings.DefaultMaximumExpansionDepth;
+
+        /// <summary>
+        /// The maximum combined nesting depth for select and expand query options.
+        /// </summary>
+        internal int MaxSelectExpandDepth { get; set; } = ODataUriParserSettings.DefaultMaximumSelectExpandDepth;
 
         /// <summary>
         /// Parses a full $select expression.
@@ -254,6 +321,13 @@ namespace Microsoft.OData.UriParser
 
             var termParser = new SelectExpandTermParser(this.lexer, this.MaxPathDepth, this.isSelect);
             PathSegmentToken pathToken = termParser.ParseTerm(allowRef: true);
+
+            int expansionDepth = this.currentExpansionDepth == 0 ? 1 : this.currentExpansionDepth;
+            if (expansionDepth > this.MaxExpansionDepth)
+            {
+                throw ExceptionUtil.CreateBadRequestError(
+                    Error.Format(SRResources.UriParser_ExpandDepthExceeded, expansionDepth, this.MaxExpansionDepth));
+            }
 
             ReadOnlyMemory<char> optionsText = default;
             if (this.lexer.CurrentToken.Kind == ExpressionTokenKind.OpenParen)
