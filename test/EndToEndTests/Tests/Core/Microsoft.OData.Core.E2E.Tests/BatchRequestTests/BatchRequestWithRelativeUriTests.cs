@@ -4,6 +4,7 @@
 // </copyright>
 //---------------------------------------------------------------------
 
+using System.Text;
 using Microsoft.AspNetCore.OData;
 using Microsoft.AspNetCore.OData.Batch;
 using Microsoft.AspNetCore.OData.Routing.Controllers;
@@ -24,6 +25,104 @@ public class BatchRequestWithRelativeUriTests : EndToEndTestBase<BatchRequestWit
     private readonly Uri _baseUri;
     private readonly Container _context;
     private readonly IEdmModel _model;
+
+    [Theory]
+    [InlineData(0, true, true)]
+    [InlineData(1, true, true)]
+    [InlineData(1024, true, true)]
+    [InlineData(0, false, true)]
+    [InlineData(1, false, true)]
+    [InlineData(1024, false, true)]
+    [InlineData(0, true, false)]
+    [InlineData(1, true, false)]
+    [InlineData(1024, true, false)]
+    [InlineData(0, false, false)]
+    [InlineData(1, false, false)]
+    [InlineData(1024, false, false)]
+    public async Task MultipartBatchReferencePrefixesRetainReaderWriterValidation(int slashes, bool valid, bool asynchronous)
+    {
+        var baseUri = new Uri("http://example.test/odata/");
+        string reference = baseUri.AbsoluteUri + new string('/', slashes) + (valid ? "$first/Rows" : "$First/Rows");
+        string payload = "--batch\r\nContent-Type: multipart/mixed;boundary=change\r\n\r\n--change\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: first\r\n\r\nPOST " + baseUri.AbsoluteUri + "Rows HTTP/1.1\r\n\r\n\r\n--change\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\nContent-ID: second\r\n\r\nPATCH " + reference + " HTTP/1.1\r\n\r\n\r\n--change--\r\n--batch--\r\n";
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+        var message = new TestStreamRequestMessage(stream, new Uri(baseUri, "$batch"), "POST");
+        message.SetHeader("Content-Type", "multipart/mixed;boundary=batch");
+        using var readerMessage = new ODataMessageReader(message, new ODataMessageReaderSettings { BaseUri = baseUri });
+        ODataBatchReader reader = asynchronous ? await readerMessage.CreateODataBatchReaderAsync() : readerMessage.CreateODataBatchReader();
+        Assert.True(asynchronous ? await reader.ReadAsync() : reader.Read());
+        Assert.Equal(ODataBatchReaderState.ChangesetStart, reader.State);
+        Assert.True(asynchronous ? await reader.ReadAsync() : reader.Read());
+        ODataBatchOperationRequestMessage first = asynchronous ? await reader.CreateOperationRequestMessageAsync() : reader.CreateOperationRequestMessage();
+        Assert.Equal("first", first.ContentId);
+        Assert.True(asynchronous ? await reader.ReadAsync() : reader.Read());
+        if (valid)
+        {
+            ODataBatchOperationRequestMessage operation = asynchronous ? await reader.CreateOperationRequestMessageAsync() : reader.CreateOperationRequestMessage();
+            Assert.Equal(reference, operation.Url.OriginalString);
+            while (asynchronous ? await reader.ReadAsync() : reader.Read())
+            {
+            }
+
+            Assert.Equal(ODataBatchReaderState.Completed, reader.State);
+        }
+        else
+        {
+            var error = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => reader.CreateOperationRequestMessageAsync()) : Assert.Throws<ODataException>(() => reader.CreateOperationRequestMessage());
+            Assert.Contains("First", error.Message);
+            Assert.Equal(ODataBatchReaderState.Exception, reader.State);
+            if (asynchronous)
+            {
+                await Assert.ThrowsAsync<ODataException>(() => reader.ReadAsync());
+            }
+            else
+            {
+                Assert.Throws<ODataException>(() => reader.Read());
+            }
+        }
+
+        using var output = new MemoryStream();
+        var outputMessage = new TestStreamRequestMessage(output, new Uri(baseUri, "$batch"), "POST");
+        outputMessage.SetHeader("Content-Type", "multipart/mixed;boundary=batch");
+        using var writerMessage = new ODataMessageWriter(outputMessage, new ODataMessageWriterSettings { BaseUri = baseUri, EnableMessageStreamDisposal = false });
+        ODataBatchWriter writer = asynchronous ? await writerMessage.CreateODataBatchWriterAsync() : writerMessage.CreateODataBatchWriter();
+        if (asynchronous)
+        {
+            await writer.WriteStartBatchAsync();
+            await writer.WriteStartChangesetAsync();
+        }
+        else
+        {
+            writer.WriteStartBatch();
+            writer.WriteStartChangeset();
+        }
+
+        _ = asynchronous ? await writer.CreateOperationRequestMessageAsync("POST", new Uri(baseUri, "Rows"), "first") : writer.CreateOperationRequestMessage("POST", new Uri(baseUri, "Rows"), "first");
+        if (valid)
+        {
+            ODataBatchOperationRequestMessage operation = asynchronous ? await writer.CreateOperationRequestMessageAsync("PATCH", new Uri(reference), "second") : writer.CreateOperationRequestMessage("PATCH", new Uri(reference), "second");
+            Assert.Equal(reference, operation.Url.OriginalString);
+            if (asynchronous)
+            {
+                await writer.WriteEndChangesetAsync();
+                await writer.WriteEndBatchAsync();
+            }
+            else
+            {
+                writer.WriteEndChangeset();
+                writer.WriteEndBatch();
+            }
+
+            Assert.Contains(reference, Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length));
+        }
+        else
+        {
+            var error = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => writer.CreateOperationRequestMessageAsync("PATCH", new Uri(reference), "second")) : Assert.Throws<ODataException>(() => writer.CreateOperationRequestMessage("PATCH", new Uri(reference), "second"));
+            Assert.Contains("First", error.Message);
+        }
+
+        using HttpResponseMessage response = await Client.GetAsync("odata/Accounts(101)");
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+    }
 
     public class TestsStartup : TestStartupBase
     {
