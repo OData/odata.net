@@ -80,14 +80,7 @@ namespace Microsoft.OData.Edm
         /// <inheritdoc/>
         public override bool Equals(object obj)
         {
-            if (obj == null)
-            {
-                return false;
-            }
-
-            EdmTargetPath other = obj as EdmTargetPath;
-
-            return string.Equals(this.Path, other.Path, StringComparison.Ordinal);
+            return obj is EdmTargetPath other && string.Equals(this.Path, other.Path, StringComparison.Ordinal);
         }
 
         /// <inheritdoc/>
