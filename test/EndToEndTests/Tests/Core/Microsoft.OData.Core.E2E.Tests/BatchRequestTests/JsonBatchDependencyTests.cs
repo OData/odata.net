@@ -25,6 +25,110 @@ public class JsonBatchDependencyTests : EndToEndTestBase<JsonBatchDependencyTest
     {
     }
 
+    [Theory]
+    [InlineData(0, true, true)]
+    [InlineData(1, true, true)]
+    [InlineData(1024, true, true)]
+    [InlineData(0, false, true)]
+    [InlineData(1, false, true)]
+    [InlineData(1024, false, true)]
+    [InlineData(0, true, false)]
+    [InlineData(1, true, false)]
+    [InlineData(1024, true, false)]
+    [InlineData(0, false, false)]
+    [InlineData(1, false, false)]
+    [InlineData(1024, false, false)]
+    public async Task JsonBatchReferencePrefixesRetainReaderWriterValidation(int slashes, bool valid, bool asynchronous)
+    {
+        var baseUri = new Uri("http://example.test/odata/");
+        string reference = baseUri.AbsoluteUri + new string('/', slashes) + (valid ? "$first/Rows" : "$First/Rows");
+        string payload = JsonSerializer.Serialize(new
+        {
+            requests = new object[]
+            {
+                new { id = "first", method = "GET", url = baseUri.AbsoluteUri + "Rows", headers = new { } },
+                new { id = "second", method = "GET", url = reference, dependsOn = new[] { "first" }, headers = new { } }
+            }
+        });
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+        var message = new TestStreamRequestMessage(stream, new Uri(baseUri, "$batch"), "POST");
+        message.SetHeader("Content-Type", "application/json");
+        using var readerMessage = new ODataMessageReader(message, new ODataMessageReaderSettings { BaseUri = baseUri });
+        ODataBatchReader reader = asynchronous ? await readerMessage.CreateODataBatchReaderAsync() : readerMessage.CreateODataBatchReader();
+        Assert.True(asynchronous ? await reader.ReadAsync() : reader.Read());
+        Assert.Equal(ODataBatchReaderState.Initial, reader.State);
+        Assert.True(asynchronous ? await reader.ReadAsync() : reader.Read());
+        ODataBatchOperationRequestMessage first = asynchronous ? await reader.CreateOperationRequestMessageAsync() : reader.CreateOperationRequestMessage();
+        Assert.Equal("first", first.ContentId);
+        Assert.True(asynchronous ? await reader.ReadAsync() : reader.Read());
+        if (valid)
+        {
+            ODataBatchOperationRequestMessage operation = asynchronous ? await reader.CreateOperationRequestMessageAsync() : reader.CreateOperationRequestMessage();
+            Assert.Equal(reference, operation.Url.OriginalString);
+            while (asynchronous ? await reader.ReadAsync() : reader.Read())
+            {
+            }
+
+            Assert.Equal(ODataBatchReaderState.Completed, reader.State);
+        }
+        else
+        {
+            var error = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => reader.CreateOperationRequestMessageAsync()) : Assert.Throws<ODataException>(() => reader.CreateOperationRequestMessage());
+            Assert.Contains("First", error.Message);
+            Assert.Equal(ODataBatchReaderState.Exception, reader.State);
+            if (asynchronous)
+            {
+                await Assert.ThrowsAsync<ODataException>(() => reader.ReadAsync());
+            }
+            else
+            {
+                Assert.Throws<ODataException>(() => reader.Read());
+            }
+        }
+
+        using var output = new MemoryStream();
+        var outputMessage = new TestStreamRequestMessage(output, new Uri(baseUri, "$batch"), "POST");
+        outputMessage.SetHeader("Content-Type", "application/json");
+        using var writerMessage = new ODataMessageWriter(outputMessage, new ODataMessageWriterSettings { BaseUri = baseUri, EnableMessageStreamDisposal = false });
+        ODataBatchWriter writer = asynchronous ? await writerMessage.CreateODataBatchWriterAsync() : writerMessage.CreateODataBatchWriter();
+        if (asynchronous)
+        {
+            await writer.WriteStartBatchAsync();
+        }
+        else
+        {
+            writer.WriteStartBatch();
+        }
+
+        _ = asynchronous ? await writer.CreateOperationRequestMessageAsync("GET", new Uri(baseUri, "Rows"), "first") : writer.CreateOperationRequestMessage("GET", new Uri(baseUri, "Rows"), "first");
+        if (valid)
+        {
+            ODataBatchOperationRequestMessage operation = asynchronous ? await writer.CreateOperationRequestMessageAsync("GET", new Uri(reference), "second", BatchPayloadUriOption.AbsoluteUri, new[] { "first" }) : writer.CreateOperationRequestMessage("GET", new Uri(reference), "second", BatchPayloadUriOption.AbsoluteUri, new[] { "first" });
+            Assert.Equal(reference, operation.Url.OriginalString);
+            if (asynchronous)
+            {
+                await writer.WriteEndBatchAsync();
+            }
+            else
+            {
+                writer.WriteEndBatch();
+            }
+
+            Assert.Contains(reference, Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length));
+        }
+        else
+        {
+            var error = asynchronous ? await Assert.ThrowsAsync<ODataException>(() => writer.CreateOperationRequestMessageAsync("GET", new Uri(reference), "second", BatchPayloadUriOption.AbsoluteUri, new[] { "first" })) : Assert.Throws<ODataException>(() => writer.CreateOperationRequestMessage("GET", new Uri(reference), "second", BatchPayloadUriOption.AbsoluteUri, new[] { "first" }));
+            Assert.Contains("First", error.Message);
+        }
+
+        using var content = new StringContent("""{"requests":[{"id":"next","method":"GET","url":"Accounts(101)","headers":{}}]}""", Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await Client.PostAsync("odata/$batch", content);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(200, Assert.Single(document.RootElement.GetProperty("responses").EnumerateArray()).GetProperty("status").GetInt32());
+    }
+
     public class TestsStartup : TestStartupBase
     {
         public override void ConfigureServices(IServiceCollection services)
