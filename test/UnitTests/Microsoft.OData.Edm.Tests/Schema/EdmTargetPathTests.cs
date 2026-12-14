@@ -90,6 +90,17 @@ namespace Microsoft.OData.Edm.Tests.Library
         }
 
         [Fact]
+        public void EdmTargetPathComparedWithNonPathElement_ReturnsFalse()
+        {
+            EdmEntityContainer container = new EdmEntityContainer("NS", "Default");
+            EdmEntityType customer = new EdmEntityType("NS", "Customer");
+            EdmEntitySet entitySet = new EdmEntitySet(container, "Customers", customer);
+            EdmTargetPath targetPath = new EdmTargetPath(container, entitySet);
+
+            Assert.False(targetPath.Equals(entitySet));
+        }
+
+        [Fact]
         public void TwoUnEqualEdmTargetPaths_ReturnsFalse()
         {
             // Arrange
