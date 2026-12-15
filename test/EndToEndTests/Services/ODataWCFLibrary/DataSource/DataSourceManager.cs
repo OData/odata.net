@@ -13,7 +13,6 @@ namespace Microsoft.Test.OData.Services.ODataWCFService.DataSource
     using System.Runtime.Caching;
     using System.ServiceModel;
     using System.Text;
-    using System.Threading;
     using System.Web;
     using System.Web.Hosting;
 
@@ -32,7 +31,13 @@ namespace Microsoft.Test.OData.Services.ODataWCFService.DataSource
             }
             else
             {
-                dataSourceType = (Type)Thread.GetData(Thread.GetNamedDataSlot(CurrentDataSourceTypeRequestKey));
+                var context = OperationContext.Current.Extensions.Find<DataSourceContext>();
+                if (context == null)
+                {
+                    throw new InvalidOperationException("The current WCF operation has no data source.");
+                }
+
+                dataSourceType = context.DataSourceType;
             }
 
             return GetCurrentDataSource(dataSourceType, () => (IODataDataSource)Utility.QuickCreateInstance(dataSourceType));
@@ -53,10 +58,10 @@ namespace Microsoft.Test.OData.Services.ODataWCFService.DataSource
             }
             else
             {
-                if (Thread.GetData(Thread.GetNamedDataSlot(CurrentDataSourceTypeRequestKey)) == null)
+                // A WCF operation can complete on a different worker thread.
+                if (OperationContext.Current.Extensions.Find<DataSourceContext>() == null)
                 {
-                    Thread.SetData(Thread.GetNamedDataSlot(CurrentDataSourceTypeRequestKey), typeof(TDataSource));
-                    OperationContext.Current.OperationCompleted += delegate { Thread.SetData(Thread.GetNamedDataSlot(CurrentDataSourceTypeRequestKey), null); };
+                    OperationContext.Current.Extensions.Add(new DataSourceContext { DataSourceType = typeof(TDataSource) });
                 }
             }
 
@@ -104,6 +109,19 @@ namespace Microsoft.Test.OData.Services.ODataWCFService.DataSource
             }
 
             return result;
+        }
+
+        private sealed class DataSourceContext : IExtension<OperationContext>
+        {
+            public Type DataSourceType { get; set; }
+
+            public void Attach(OperationContext owner)
+            {
+            }
+
+            public void Detach(OperationContext owner)
+            {
+            }
         }
     }
 }
