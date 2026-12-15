@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.OData.Tests.UriParser;
 using Microsoft.OData.UriParser;
 using Xunit;
@@ -16,6 +17,33 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriBuilder
     {
         protected static Uri ServiceRoot = new Uri("http://gobbledygook/");
         protected readonly ODataUriParserSettings settings = new ODataUriParserSettings();
+
+        [Theory]
+        [InlineData("$expand=MyFriendsDogs", "$expand=MyFriendsDogs")]
+        [InlineData("$expand=MyFriendsDogs($orderby=Color asc)", "$expand=MyFriendsDogs($orderby=Color)")]
+        [InlineData("$expand=MyFriendsDogs($orderby=Color desc,ID asc,Color)", "$expand=MyFriendsDogs($orderby=Color desc,ID,Color)")]
+        [InlineData("$select=RelatedSSNs($orderby=$this desc)", "$select=RelatedSSNs($orderby=$this desc)")]
+        [InlineData("$select=PreviousAddresses($orderby=$this/City desc,$this/Street,$this/City)", "$select=PreviousAddresses($orderby=$this/City desc,$this/Street,$this/City)")]
+        [InlineData("$orderby=Name desc,ID asc&$expand=MyFriendsDogs($orderby=Color asc,ID desc)&$select=PreviousAddresses($orderby=$this/City desc,$this/City)", "$select=PreviousAddresses($orderby=$this/City desc,$this/City)&$expand=MyFriendsDogs($orderby=Color,ID desc)&$orderby=Name desc,ID")]
+        public void OrderBySerialization_PreservesNestedClauses(string input, string expected)
+        {
+            var request = new Uri(ServiceRoot, "People?" + input);
+            var parsed = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, request).ParseUri();
+            var expectedOptions = expected.Split('&').Select(option => option.Split(new[] { '=' }, 2)).ToDictionary(parts => parts[0], parts => parts[1]);
+
+            Uri actual = parsed.BuildUri(ODataUrlKeyDelimiter.Parentheses);
+
+            var actualOptions = actual.Query.TrimStart('?').Split('&').Select(option => option.Split(new[] { '=' }, 2)).ToDictionary(parts => parts[0], parts => Uri.UnescapeDataString(parts[1]));
+            Assert.Equal(expectedOptions.Count, actualOptions.Count);
+            foreach (var option in expectedOptions)
+            {
+                Assert.Equal(option.Value, actualOptions[option.Key]);
+            }
+
+            var reparsed = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, actual).ParseUri();
+            Assert.Equal(actual.OriginalString, reparsed.BuildUri(ODataUrlKeyDelimiter.Parentheses).OriginalString);
+            Assert.NotEmpty(reparsed.SelectAndExpand.SelectedItems);
+        }
 
         #region $select with no $expand
         [Fact]

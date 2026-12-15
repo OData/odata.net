@@ -7,6 +7,8 @@
 using System.Net;
 using Microsoft.OData.Edm;
 using Microsoft.OData.UriParser;
+using System.Net.Sockets;
+using System.Text;
 
 namespace Microsoft.OData.Core.E2E.Tests.UriBuilderTests;
 
@@ -14,6 +16,184 @@ public class UriBuilderTests
 {
     private readonly Uri _baseUri = new Uri("http://localhost/");
     private readonly ODataUriParserSettings _settings = new ODataUriParserSettings();
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(32, false)]
+    [InlineData(128, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(32, true)]
+    [InlineData(128, true)]
+    public void OrderByRequests_PreserveRoundTrip(int count, bool slash)
+    {
+        var model = new EdmModel();
+        var type = new EdmEntityType("RoundTrip", "Node");
+        type.AddKeys(type.AddStructuralProperty("ID", EdmPrimitiveTypeKind.Int32, false));
+        type.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+        var container = new EdmEntityContainer("RoundTrip", "Container");
+        container.AddEntitySet("Nodes", type);
+        model.AddElement(type);
+        model.AddElement(container);
+        var names = Enumerable.Range(0, count).Select(index => index % 2 == 0 ? "Name" : "ID").ToArray();
+        string input = string.Join(",", names.Select((name, index) => name + (index % 3 == 0 ? " desc" : " asc")));
+        string canonical = string.Join(",", names.Select((name, index) => name + (index % 3 == 0 ? " desc" : "")));
+        var request = new Uri(this._baseUri, "Nodes(1)" + (count == 0 ? "" : "?$orderby=" + Uri.EscapeDataString(input)));
+        var parsed = new ODataUriParser(model, this._baseUri, request).ParseUri();
+        var delimiter = slash ? ODataUrlKeyDelimiter.Slash : ODataUrlKeyDelimiter.Parentheses;
+
+        Uri actual = parsed.BuildUri(delimiter);
+
+        Assert.Equal(this._baseUri + (slash ? "Nodes/1" : "Nodes(1)") + (count == 0 ? "" : "?$orderby=" + Uri.EscapeDataString(canonical)), actual.OriginalString);
+        var reparsed = new ODataUriParser(model, this._baseUri, actual) { UrlKeyDelimiter = delimiter }.ParseUri();
+        var clause = reparsed.OrderBy;
+        for (int index = 0; index < count; index++)
+        {
+            Assert.NotNull(clause);
+            Assert.Equal(names[index], Assert.IsType<SingleValuePropertyAccessNode>(clause.Expression).Property.Name);
+            Assert.Equal(index % 3 == 0 ? OrderByDirection.Descending : OrderByDirection.Ascending, clause.Direction);
+            clause = clause.ThenBy;
+        }
+
+        Assert.Null(clause);
+        Assert.Equal(actual.OriginalString, reparsed.BuildUri(delimiter).OriginalString);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OrderByRequests_PreserveHttpRoundTrip(bool nested, bool slash)
+    {
+        var model = new EdmModel();
+        var type = new EdmEntityType("RoundTrip", "Node");
+        type.AddKeys(type.AddStructuralProperty("ID", EdmPrimitiveTypeKind.Int32, false));
+        type.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+        var children = type.AddUnidirectionalNavigation(new EdmNavigationPropertyInfo { Name = "Children", Target = type, TargetMultiplicity = EdmMultiplicity.Many });
+        var container = new EdmEntityContainer("RoundTrip", "Container");
+        var nodes = container.AddEntitySet("Nodes", type);
+        nodes.AddNavigationTarget(children, nodes);
+        model.AddElement(type);
+        model.AddElement(container);
+        string ordering = string.Join(",", Enumerable.Range(0, 128).Select(index => index % 2 == 0 ? "Name desc" : "ID"));
+        string query = nested ? "$expand=" + Uri.EscapeDataString("Children($orderby=" + ordering + ")") + "&$orderby=" + Uri.EscapeDataString("Name desc,ID") : "$orderby=" + Uri.EscapeDataString(ordering);
+        var delimiter = slash ? ODataUrlKeyDelimiter.Slash : ODataUrlKeyDelimiter.Parentheses;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var root = new Uri("http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/");
+        var request = new Uri(root, "Nodes?" + query);
+        Task<string> receiver = Task.Run(async () =>
+        {
+            using var connection = await listener.AcceptTcpClientAsync(timeout.Token);
+            using var stream = connection.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
+            string requestLine = (await reader.ReadLineAsync(timeout.Token))!;
+            string[] parts = requestLine.Split(' ');
+            Assert.Equal("GET", parts[0]);
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(timeout.Token))) { }
+            var receivedUri = new Uri(root, parts[1]);
+            var received = new ODataUriParser(model, root, receivedUri).ParseUri();
+            byte[] body = Encoding.UTF8.GetBytes(received.BuildUri(delimiter).OriginalString);
+            byte[] headers = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n");
+            await stream.WriteAsync(headers, timeout.Token);
+            await stream.WriteAsync(body, timeout.Token);
+            return parts[1];
+        }, timeout.Token);
+
+        try
+        {
+            using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+            using var response = await client.GetAsync(request, timeout.Token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            string actual = await response.Content.ReadAsStringAsync(timeout.Token);
+            Assert.Equal(root + "Nodes?" + query, actual);
+            Assert.Equal(request.PathAndQuery, await receiver);
+            var reparsed = new ODataUriParser(model, root, new Uri(actual)).ParseUri();
+            var clause = nested ? Assert.Single(reparsed.SelectAndExpand.SelectedItems.OfType<ExpandedNavigationSelectItem>()).OrderByOption : reparsed.OrderBy;
+            for (int index = 0; index < 128; index++)
+            {
+                Assert.NotNull(clause);
+                Assert.Equal(index % 2 == 0 ? "Name" : "ID", Assert.IsType<SingleValuePropertyAccessNode>(clause.Expression).Property.Name);
+                Assert.Equal(index % 2 == 0 ? OrderByDirection.Descending : OrderByDirection.Ascending, clause.Direction);
+                clause = clause.ThenBy;
+            }
+
+            Assert.Null(clause);
+            if (nested)
+            {
+                Assert.Equal(OrderByDirection.Descending, reparsed.OrderBy.Direction);
+                Assert.Equal("ID", Assert.IsType<SingleValuePropertyAccessNode>(reparsed.OrderBy.ThenBy.Expression).Property.Name);
+                Assert.Null(reparsed.OrderBy.ThenBy.ThenBy);
+            }
+        }
+        finally
+        {
+            listener.Stop();
+            timeout.Cancel();
+            await receiver;
+        }
+    }
+
+    [Theory]
+    [InlineData("$orderby=&$filter=ID gt 0&$select=ID,Name&$top=0&$skip=0&$count=true", false)]
+    [InlineData("$orderby=Name desc,ID&$filter=ID gt 0&$select=ID,Name&$expand=Children($orderby=Name,ID desc;$top=1)&$top=1&$skip=0&$count=true", true)]
+    [InlineData("$orderby=Children/$count desc,ID&$filter=ID gt 0&$select=ID&$count=true", true)]
+    [InlineData("$orderby=RoundTrip.Derived/Rank desc,ID&$filter=ID gt 0&$select=ID&$count=true", true)]
+    public void OrderByRequests_PreserveEmptyAndComposedOptions(string query, bool hasOrdering)
+    {
+        var model = new EdmModel();
+        var type = new EdmEntityType("RoundTrip", "Node");
+        type.AddKeys(type.AddStructuralProperty("ID", EdmPrimitiveTypeKind.Int32, false));
+        type.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+        var derived = new EdmEntityType("RoundTrip", "Derived", type);
+        derived.AddStructuralProperty("Rank", EdmPrimitiveTypeKind.Int32);
+        var children = type.AddUnidirectionalNavigation(new EdmNavigationPropertyInfo { Name = "Children", Target = type, TargetMultiplicity = EdmMultiplicity.Many });
+        var container = new EdmEntityContainer("RoundTrip", "Container");
+        var nodes = container.AddEntitySet("Nodes", type);
+        nodes.AddNavigationTarget(children, nodes);
+        model.AddElement(type);
+        model.AddElement(derived);
+        model.AddElement(container);
+        var parsed = new ODataUriParser(model, this._baseUri, new Uri(this._baseUri, "Nodes?" + query)).ParseUri();
+        Uri actual = parsed.BuildUri(ODataUrlKeyDelimiter.Parentheses);
+        var reparsed = new ODataUriParser(model, this._baseUri, actual).ParseUri();
+        Assert.Equal(actual.OriginalString, reparsed.BuildUri(ODataUrlKeyDelimiter.Parentheses).OriginalString);
+        Assert.NotNull(reparsed.Filter);
+        Assert.NotNull(reparsed.SelectAndExpand);
+        var filter = Assert.IsType<BinaryOperatorNode>(reparsed.Filter.Expression);
+        Assert.Equal(BinaryOperatorKind.GreaterThan, filter.OperatorKind);
+        Assert.Equal("ID", Assert.IsType<SingleValuePropertyAccessNode>(filter.Left).Property.Name);
+        Assert.Equal(0, Assert.IsType<ConstantNode>(filter.Right).Value);
+        Assert.Equal(query.Contains("$select=ID,Name", StringComparison.Ordinal) ? new[] { "ID", "Name" } : new[] { "ID" }, reparsed.SelectAndExpand.SelectedItems.OfType<PathSelectItem>().Select(item => item.SelectedPath.LastSegment.Identifier));
+        Assert.True(reparsed.QueryCount);
+        Assert.Equal(parsed.Top, reparsed.Top);
+        Assert.Equal(parsed.Skip, reparsed.Skip);
+        if (hasOrdering)
+        {
+            Assert.Contains(query.Split('&')[0], Uri.UnescapeDataString(actual.Query));
+            Assert.Equal(OrderByDirection.Descending, reparsed.OrderBy.Direction);
+            Assert.Equal(OrderByDirection.Ascending, reparsed.OrderBy.ThenBy.Direction);
+            Assert.Equal("ID", Assert.IsType<SingleValuePropertyAccessNode>(reparsed.OrderBy.ThenBy.Expression).Property.Name);
+            Assert.Null(reparsed.OrderBy.ThenBy.ThenBy);
+        }
+        else
+        {
+            Assert.Null(reparsed.OrderBy);
+            Assert.DoesNotContain("$orderby=", actual.Query);
+        }
+
+        if (query.Contains("$expand=", StringComparison.Ordinal))
+        {
+            var expanded = Assert.Single(reparsed.SelectAndExpand.SelectedItems.OfType<ExpandedNavigationSelectItem>());
+            Assert.Equal(1, expanded.TopOption);
+            Assert.Equal(OrderByDirection.Ascending, expanded.OrderByOption.Direction);
+            Assert.Equal(OrderByDirection.Descending, expanded.OrderByOption.ThenBy.Direction);
+            Assert.Null(expanded.OrderByOption.ThenBy.ThenBy);
+        }
+    }
 
     [Fact]
     public void ODataUriBuilderWithEntitySet_VerifyPath()
