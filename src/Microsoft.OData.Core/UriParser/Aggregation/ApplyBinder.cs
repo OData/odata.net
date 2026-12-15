@@ -26,6 +26,7 @@ namespace Microsoft.OData.UriParser.Aggregation
         private ODataPathInfo odataPathInfo;
 
         private IEnumerable<AggregateExpressionBase> aggregateExpressionsCache;
+        private Dictionary<string, IEdmTypeReference> aggregateTypes;
 
         public ApplyBinder(MetadataBinder.QueryTokenVisitor bindMethod, BindingState state)
             : this(bindMethod, state, null, null)
@@ -54,6 +55,7 @@ namespace Microsoft.OData.UriParser.Aggregation
                         AggregateTransformationNode aggregate = BindAggregateToken((AggregateToken)(token));
                         transformations.Add(aggregate);
                         aggregateExpressionsCache = aggregate.AggregateExpressions;
+                        aggregateTypes = null;
                         state.AggregatedPropertyNames = new HashSet<EndPathToken>(aggregate.AggregateExpressions.Select(statement => new EndPathToken(statement.Alias, null)));
                         state.IsCollapsed = true;
                         break;
@@ -345,17 +347,26 @@ namespace Microsoft.OData.UriParser.Aggregation
 
         private IEdmTypeReference GetTypeReferenceByPropertyName(string name)
         {
-            if (aggregateExpressionsCache != null)
+            if (aggregateExpressionsCache == null || name == null)
             {
-                AggregateExpression expression = aggregateExpressionsCache.OfType<AggregateExpression>()
-                    .FirstOrDefault(statement => statement.AggregateKind == AggregateExpressionKind.PropertyAggregate && statement.Alias.Equals(name, StringComparison.Ordinal));
-                if (expression != null)
+                return null;
+            }
+
+            if (aggregateTypes == null)
+            {
+                aggregateTypes = new Dictionary<string, IEdmTypeReference>(StringComparer.Ordinal);
+                foreach (AggregateExpressionBase statement in aggregateExpressionsCache)
                 {
-                    return expression.TypeReference;
+                    if (statement is AggregateExpression expression && expression.AggregateKind == AggregateExpressionKind.PropertyAggregate)
+                    {
+                        // First-match lookup must retain an occupied alias even when its type is null.
+                        aggregateTypes.TryAdd(expression.Alias, expression.TypeReference);
+                    }
                 }
             }
 
-            return null;
+            aggregateTypes.TryGetValue(name, out IEdmTypeReference type);
+            return type;
         }
 
         private GroupByTransformationNode BindGroupByToken(GroupByToken token)
@@ -394,6 +405,7 @@ namespace Microsoft.OData.UriParser.Aggregation
                 {
                     aggregate = BindAggregateToken((AggregateToken)token.Child);
                     aggregateExpressionsCache = ((AggregateTransformationNode)aggregate).AggregateExpressions;
+                    aggregateTypes = null;
                     newProperties.UnionWith(aggregateExpressionsCache.Select(statement => new EndPathToken(statement.Alias, null)));
                 }
                 else
