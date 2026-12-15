@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.OData.Core;
 using Microsoft.OData.Edm;
@@ -47,6 +48,173 @@ namespace Microsoft.OData.Tests.Json
             var container = model.AddEntityContainer("test", "container");
             CustomersEntitySet = container.AddEntitySet("customers", customerType);
             Model = model;
+        }
+
+        [Theory]
+        [InlineData(true, "", null)]
+        [InlineData(false, "", null)]
+        [InlineData(true, "cat", null)]
+        [InlineData(false, "cat", null)]
+        [InlineData(true, "cat", "dog")]
+        [InlineData(false, "cat", "dog")]
+        public async Task ArrayBlockRead_CompletesStreamedProperty(bool synchronous, string first, string second)
+        {
+            var model = new EdmModel();
+            var entityType = new EdmEntityType("Test", "Item");
+            entityType.AddKeys(entityType.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false));
+            entityType.AddStructuralProperty("Text", EdmPrimitiveTypeKind.String);
+            entityType.AddStructuralProperty("Text2", EdmPrimitiveTypeKind.String);
+            entityType.AddStructuralProperty("Following", EdmPrimitiveTypeKind.String);
+            model.AddElement(entityType);
+            var container = new EdmEntityContainer("Test", "Container");
+            model.AddElement(container);
+            var entitySet = container.AddEntitySet("Items", entityType);
+            string payload = "{\"@odata.context\":\"http://testservice/$metadata#Items/$entity\",\"Id\":1,\"Text\":\"" + first + "\"" +
+                (second == null ? "" : ",\"Text2\":\"" + second + "\"") + ",\"Following\":\"done\"}";
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+            var message = new InMemoryMessage { Stream = stream };
+            message.SetHeader("Content-Type", "application/json");
+            var settings = new ODataMessageReaderSettings
+            {
+                ShouldReadPropertyAsStream = context => context.PropertyName == "Text" || context.PropertyName == "Text2"
+            };
+            using var messageReader = new ODataMessageReader((IODataResponseMessage)message, settings, model);
+            ODataReader resourceReader = synchronous
+                ? messageReader.CreateODataResourceReader(entitySet, entityType)
+                : await messageReader.CreateODataResourceReaderAsync(entitySet, entityType);
+            string[] expectedValues = second == null ? new[] { first } : new[] { first, second };
+            int streamedProperties = 0;
+            ODataResource resource = null;
+            int resourceEnds = 0;
+
+            while (synchronous ? resourceReader.Read() : await resourceReader.ReadAsync())
+            {
+                if (resourceReader.State == ODataReaderState.Stream)
+                {
+                    Assert.IsType<ODataStreamItem>(resourceReader.Item);
+                    Assert.True(streamedProperties < expectedValues.Length);
+                    string expected = expectedValues[streamedProperties++];
+                    TextReader textReader = synchronous ? resourceReader.CreateTextReader() : await resourceReader.CreateTextReaderAsync();
+                    try
+                    {
+                        var actual = new StringBuilder();
+                        for (int position = 0; position < expected.Length; position += 2)
+                        {
+                            char[] buffer = { '#', '#', '#', '#' };
+                            int count = await textReader.ReadBlockAsync(buffer, 1, 2);
+                            Assert.Equal(Math.Min(2, expected.Length - position), count);
+                            Assert.Equal('#', buffer[0]);
+                            Assert.Equal('#', buffer[3]);
+                            if (count < 2)
+                            {
+                                Assert.Equal('#', buffer[2]);
+                            }
+
+                            actual.Append(buffer, 1, count);
+                        }
+
+                        Assert.Equal(expected, actual.ToString());
+                        for (int attempt = 0; attempt < 2; attempt++)
+                        {
+                            char[] buffer = { '#', '#', '#', '#' };
+                            Assert.Equal(0, await textReader.ReadBlockAsync(buffer, 1, 2));
+                            Assert.Equal("####", new string(buffer));
+                        }
+                    }
+                    finally
+                    {
+                        if (synchronous)
+                        {
+                            textReader.Dispose();
+                        }
+                        else
+                        {
+                            await ((IAsyncDisposable)textReader).DisposeAsync();
+                        }
+                    }
+                }
+                else if (resourceReader.State == ODataReaderState.ResourceEnd)
+                {
+                    resource = Assert.IsType<ODataResource>(resourceReader.Item);
+                    resourceEnds++;
+                }
+            }
+
+            Assert.Equal(ODataReaderState.Completed, resourceReader.State);
+            Assert.Equal(expectedValues.Length, streamedProperties);
+            Assert.Equal(1, resourceEnds);
+            Assert.NotNull(resource);
+            Assert.Equal(1, resource.Properties.OfType<ODataProperty>().Single(property => property.Name == "Id").Value);
+            Assert.Equal("done", resource.Properties.OfType<ODataProperty>().Single(property => property.Name == "Following").Value);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ArrayBlockRead_PreservesLargeEscapedTextAndFollowingProperty(bool synchronous)
+        {
+            string expected = new string('x', 65535) + "\uD83D\uDE00\"\\\r\nend";
+            string payload = "{\"@odata.context\":\"http://testservice/$metadata#customers/$entity\",\"id\":\"1\",\"name\":" + System.Text.Json.JsonSerializer.Serialize(expected) + ",\"age\":7}";
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+            var message = new InMemoryMessage { Stream = stream };
+            message.SetHeader("Content-Type", "application/json");
+            var settings = new ODataMessageReaderSettings { ShouldReadPropertyAsStream = context => context.PropertyName == "name" };
+            using var messageReader = new ODataMessageReader((IODataResponseMessage)message, settings, Model);
+            ODataReader resourceReader = synchronous ? messageReader.CreateODataResourceReader(CustomersEntitySet, CustomersEntitySet.EntityType) : await messageReader.CreateODataResourceReaderAsync(CustomersEntitySet, CustomersEntitySet.EntityType);
+            int streamedProperties = 0;
+            int resourceEnds = 0;
+            ODataResource resource = null;
+            while (synchronous ? resourceReader.Read() : await resourceReader.ReadAsync())
+            {
+                if (resourceReader.State == ODataReaderState.Stream)
+                {
+                    streamedProperties++;
+                    TextReader textReader = synchronous ? resourceReader.CreateTextReader() : await resourceReader.CreateTextReaderAsync();
+                    try
+                    {
+                        var actual = new StringBuilder();
+                        int count;
+                        do
+                        {
+                            char[] buffer = Enumerable.Repeat('#', 4098).ToArray();
+                            count = await textReader.ReadBlockAsync(buffer, 1, 4096);
+                            Assert.InRange(count, 0, 4096);
+                            Assert.Equal('#', buffer[0]);
+                            Assert.All(buffer.Skip(count + 1), value => Assert.Equal('#', value));
+                            actual.Append(buffer, 1, count);
+                        }
+                        while (count != 0);
+
+                        Assert.Equal(expected, actual.ToString());
+                        char[] eof = { '#', '#' };
+                        Assert.Equal(0, await textReader.ReadBlockAsync(eof, 1, 1));
+                        Assert.Equal("##", new string(eof));
+                    }
+                    finally
+                    {
+                        if (synchronous)
+                        {
+                            textReader.Dispose();
+                        }
+                        else
+                        {
+                            await ((IAsyncDisposable)textReader).DisposeAsync();
+                        }
+                    }
+                }
+                else if (resourceReader.State == ODataReaderState.ResourceEnd)
+                {
+                    resource = Assert.IsType<ODataResource>(resourceReader.Item);
+                    resourceEnds++;
+                }
+            }
+
+            Assert.Equal(ODataReaderState.Completed, resourceReader.State);
+            Assert.Equal(1, streamedProperties);
+            Assert.Equal(1, resourceEnds);
+            Assert.NotNull(resource);
+            Assert.Equal("1", resource.Properties.OfType<ODataProperty>().Single(property => property.Name == "id").Value);
+            Assert.Equal(7, resource.Properties.OfType<ODataProperty>().Single(property => property.Name == "age").Value);
         }
 
         [Fact]
