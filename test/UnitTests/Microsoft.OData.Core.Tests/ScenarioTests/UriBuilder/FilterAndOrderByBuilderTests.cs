@@ -5,13 +5,220 @@
 //---------------------------------------------------------------------
 
 using System;
+using System.Diagnostics;
+using System.Linq;
+using Microsoft.OData.Edm;
+using Microsoft.OData.Tests.UriParser;
 using Microsoft.OData.UriParser;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace Microsoft.OData.Tests.ScenarioTests.UriBuilder
 {
     public class FilterAndOrderByBuilderTests : UriBuilderTestBase
     {
+        private readonly ITestOutputHelper output;
+
+        public FilterAndOrderByBuilderTests(ITestOutputHelper output)
+        {
+            this.output = output;
+        }
+
+        [Theory]
+        [InlineData(null, null)]
+        [InlineData("Name", "Name")]
+        [InlineData("Name asc", "Name")]
+        [InlineData("Name desc", "Name desc")]
+        [InlineData("Name desc,ID asc,Name,ID desc", "Name desc,ID,Name,ID desc")]
+        [InlineData("Name,Name,Name", "Name,Name,Name")]
+        [InlineData("Name asc,Name desc", "Name,Name desc")]
+        [InlineData("ID add 1 desc,length(Name) asc,Name", "ID add 1 desc,length(Name),Name")]
+        [InlineData("concat(Name,'a b''c') desc,ID", "concat(Name,'a b''c') desc,ID")]
+        public void OrderBySerialization_PreservesClauseFormatting(string input, string expected)
+        {
+            var request = new Uri(ServiceRoot, "People" + (input == null ? "" : "?$orderby=" + Uri.EscapeDataString(input)));
+            var parsed = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, request).ParseUri();
+
+            Uri actual = parsed.BuildUri(ODataUrlKeyDelimiter.Parentheses);
+
+            Assert.Equal(ServiceRoot + "People" + (expected == null ? "" : "?$orderby=" + Uri.EscapeDataString(expected)), actual.OriginalString);
+            var reparsed = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, actual).ParseUri();
+            var originalClause = parsed.OrderBy;
+            var actualClause = reparsed.OrderBy;
+            var translator = new NodeToStringBuilder();
+            while (originalClause != null)
+            {
+                Assert.NotNull(actualClause);
+                Assert.Equal(originalClause.Direction, actualClause.Direction);
+                Assert.Equal(translator.TranslateNode(originalClause.Expression), translator.TranslateNode(actualClause.Expression));
+                originalClause = originalClause.ThenBy;
+                actualClause = actualClause.ThenBy;
+            }
+
+            Assert.Null(actualClause);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OrderBySerialization_PreservesUriStateAndEscaping(bool slash)
+        {
+            var delimiter = slash ? ODataUrlKeyDelimiter.Slash : ODataUrlKeyDelimiter.Parentheses;
+            var parsed = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, new Uri(ServiceRoot, "People(1)?$orderby=Name%20desc,ID,Name")).ParseUri();
+            var saved = parsed.OrderBy;
+            string path = ServiceRoot + (slash ? "People/1" : "People(1)");
+
+            parsed.OrderBy = null;
+            Assert.Equal(path, parsed.BuildUri(delimiter).OriginalString);
+            parsed.OrderBy = saved.ThenBy.ThenBy;
+            Assert.Equal(path + "?$orderby=Name", parsed.BuildUri(delimiter).OriginalString);
+            parsed.OrderBy = saved;
+            Assert.Equal(path + "?$orderby=" + Uri.EscapeDataString("Name desc,ID,Name"), parsed.BuildUri(delimiter).OriginalString);
+            parsed.OrderBy = null;
+            Assert.Equal(path, parsed.BuildUri(delimiter).OriginalString);
+            parsed.OrderBy = saved;
+            var reparsed = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, parsed.BuildUri(delimiter)) { UrlKeyDelimiter = delimiter }.ParseUri();
+            Assert.Equal(OrderByDirection.Descending, reparsed.OrderBy.Direction);
+            Assert.Equal("ID", Assert.IsType<SingleValuePropertyAccessNode>(reparsed.OrderBy.ThenBy.Expression).Property.Name);
+            Assert.Null(reparsed.OrderBy.ThenBy.ThenBy.ThenBy);
+        }
+
+        [Theory]
+        [InlineData("Name,")]
+        [InlineData("Name sideways")]
+        public void OrderBySerialization_PreservesInvalidInputErrors(string input)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, new Uri(ServiceRoot, "People?$orderby=" + Uri.EscapeDataString(input)));
+            Assert.Throws<ODataException>(() => parser.ParseUri());
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("Name")]
+        [InlineData("Name desc")]
+        public void OrderBySerialization_RecordsShallowAllocation(string input)
+        {
+            string expected = ServiceRoot + "People" + (input == null ? "" : "?$orderby=" + Uri.EscapeDataString(input));
+            var parsed = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, new Uri(expected)).ParseUri();
+            for (int iteration = 0; iteration < 4; iteration++)
+            {
+                Assert.Equal(expected, parsed.BuildUri(ODataUrlKeyDelimiter.Parentheses).OriginalString);
+            }
+
+            for (int iteration = 0; iteration < 4; iteration++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                Uri actual = parsed.BuildUri(ODataUrlKeyDelimiter.Parentheses);
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                Assert.Equal(expected, actual.OriginalString);
+                this.output.WriteLine($"Input={input ?? "(absent)"}; allocated={allocated}; elapsedTicks={elapsed}; frequency={Stopwatch.Frequency}; operation=BuildUri");
+            }
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(32)]
+        [InlineData(128)]
+        [InlineData(256)]
+        public void OrderBySerialization_UsesLinearAllocation(int count)
+        {
+            string expected = string.Join(",", Enumerable.Repeat("Name", count));
+            var clause = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, new Uri(ServiceRoot, "People?$orderby=" + expected)).ParseOrderBy();
+            var translator = new NodeToStringBuilder();
+            for (int iteration = 0; iteration < 4; iteration++)
+            {
+                Assert.Equal(expected, translator.TranslateOrderByClause(clause));
+            }
+
+            long maximumAllocation = expected.Length * 32L + 32768;
+            for (int iteration = 0; iteration < 4; iteration++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                string actual = translator.TranslateOrderByClause(clause);
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                Assert.Equal(expected, actual);
+                this.output.WriteLine($"Clauses={count}; allocated={allocated}; elapsedTicks={elapsed}; frequency={Stopwatch.Frequency}; ceiling={maximumAllocation}");
+                Assert.True(allocated <= maximumAllocation, $"Expected output-proportional allocation for {count} clauses; observed {allocated} bytes with ceiling {maximumAllocation}.");
+            }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OrderBySerialization_RetainsSingleClauseAllocationBound(bool descending)
+        {
+            string expected = descending ? "Name desc" : "Name";
+            var clause = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, new Uri(ServiceRoot, "People?$orderby=" + Uri.EscapeDataString(expected))).ParseOrderBy();
+            var translator = new NodeToStringBuilder();
+            for (int i = 0; i < 32; i++)
+            {
+                translator.TranslateOrderByClause(clause);
+            }
+
+            string actual = null;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+            {
+                actual = translator.TranslateOrderByClause(clause);
+            }
+
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(expected, actual);
+            Assert.True(allocated <= (descending ? 88L : 0L) * 100, $"Allocated {allocated / 100} bytes per single-clause translation.");
+        }
+
+        [Fact]
+        public void OrderBySerialization_PreservesLargeChainAcrossRepeatedTranslations()
+        {
+            const int count = 8192;
+            var template = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, new Uri(ServiceRoot, "People?$orderby=Name")).ParseOrderBy();
+            OrderByClause clause = null;
+            for (int i = count - 1; i >= 0; i--)
+            {
+                clause = new OrderByClause(clause, template.Expression, i % 2 == 0 ? OrderByDirection.Ascending : OrderByDirection.Descending, template.RangeVariable);
+            }
+
+            string expected = string.Join(",", Enumerable.Range(0, count).Select(i => i % 2 == 0 ? "Name" : "Name desc"));
+            var translator = new NodeToStringBuilder();
+            Assert.Equal(expected, translator.TranslateOrderByClause(clause));
+            Assert.Equal(expected, translator.TranslateOrderByClause(clause));
+            int position = 0;
+            for (OrderByClause current = clause; current != null; current = current.ThenBy)
+            {
+                Assert.Same(template.Expression, current.Expression);
+                Assert.Same(template.RangeVariable, current.RangeVariable);
+                Assert.Equal(position++ % 2 == 0 ? OrderByDirection.Ascending : OrderByDirection.Descending, current.Direction);
+            }
+
+            Assert.Equal(count, position);
+        }
+
+        [Fact]
+        public void OrderBySerialization_PropagatesParameterFailureAndAllowsReexecution()
+        {
+            var valid = new ODataUriParser(HardCodedTestModel.TestModel, ServiceRoot, new Uri(ServiceRoot, "People?$orderby=Name,ID desc")).ParseOrderBy();
+            var failure = new InvalidOperationException("Parameter enumeration stopped.");
+            var parameters = Enumerable.Range(0, 2).Select(i => i == 0 ? (QueryNode)new ConstantNode("first") : throw failure);
+            var expression = new SingleValueFunctionCallNode("concat", parameters, EdmCoreModel.Instance.GetString(true));
+            var tail = new OrderByClause(null, expression, OrderByDirection.Ascending, valid.RangeVariable);
+            var input = new OrderByClause(tail, valid.Expression, OrderByDirection.Descending, valid.RangeVariable);
+            var translator = new NodeToStringBuilder();
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => translator.TranslateOrderByClause(input)));
+                Assert.Same(tail, input.ThenBy);
+                Assert.Same(expression, tail.Expression);
+                Assert.Null(tail.ThenBy);
+                Assert.Equal("Name,ID desc", translator.TranslateOrderByClause(valid));
+            }
+        }
+
         #region test $filter
         [Fact]
         public void BuildFilterEnum()
