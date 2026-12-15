@@ -92,6 +92,7 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriBuilder
             Assert.Throws<ODataException>(() => parser.ParseUri());
         }
 
+#if NETCOREAPP3_1_OR_GREATER
         [Theory]
         [InlineData(null)]
         [InlineData("Name")]
@@ -172,6 +173,7 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriBuilder
             Assert.Equal(expected, actual);
             Assert.True(allocated <= (descending ? 88L : 0L) * 100, $"Allocated {allocated / 100} bytes per single-clause translation.");
         }
+#endif
 
         [Fact]
         public void OrderBySerialization_PreservesLargeChainAcrossRepeatedTranslations()

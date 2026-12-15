@@ -134,22 +134,21 @@ namespace Microsoft.OData.UriParser
         public SelectExpandClause Bind(ExpandToken expandToken, SelectToken selectToken)
         {
             List<SelectItem> selectExpandItems = new List<SelectItem>();
+            WildcardSelectItem firstWildcard = null;
 
             // $expand=
-            if (expandToken != null && expandToken.ExpandTerms.Any())
+            if (expandToken != null)
             {
                 selectExpandItems.AddRange(expandToken.ExpandTerms.Select(this.GenerateExpandItem).Where(s => s != null));
             }
 
             // $select=
             bool isAllSelected = true;
-            if (selectToken != null && selectToken.SelectTerms.Any())
+            if (selectToken != null)
             {
-                // if there are any select items at this level then allSelected is false, otherwise it's true.
-                isAllSelected = false;
-
                 foreach (SelectTermToken selectTermToken in selectToken.SelectTerms)
                 {
+                    isAllSelected = false;
                     SelectItem selectItem = GenerateSelectItem(selectTermToken);
                     PathSelectItem selectPathItem = selectItem as PathSelectItem;
                     bool duplicate = false;
@@ -180,7 +179,7 @@ namespace Microsoft.OData.UriParser
 
                     if (!duplicate)
                     {
-                        AddToSelectedItems(selectItem, selectExpandItems);
+                        AddToSelectedItems(selectItem, selectExpandItems, ref firstWildcard);
                     }
                 }
             }
@@ -1000,7 +999,7 @@ namespace Microsoft.OData.UriParser
             }
         }
 
-        private static void AddToSelectedItems(SelectItem itemToAdd, List<SelectItem> selectItems)
+        private static void AddToSelectedItems(SelectItem itemToAdd, List<SelectItem> selectItems, ref WildcardSelectItem firstWildcard)
         {
             if (itemToAdd == null)
             {
@@ -1008,10 +1007,9 @@ namespace Microsoft.OData.UriParser
             }
 
             // ignore all property selection if there's a wildcard select item.
-            WildcardSelectItem wildcardSelectItem = selectItems.OfType<WildcardSelectItem>().FirstOrDefault();
-            if (wildcardSelectItem != null && IsStructuralOrNavigationPropertySelectionItem(itemToAdd))
+            if (firstWildcard != null && IsStructuralOrNavigationPropertySelectionItem(itemToAdd))
             {
-                wildcardSelectItem.AddSubsumed(itemToAdd);
+                firstWildcard.AddSubsumed(itemToAdd);
                 return;
             }
 
@@ -1022,23 +1020,35 @@ namespace Microsoft.OData.UriParser
                 NavigationPropertySegment trailingNavPropSegment = pathSelectItem.SelectedPath.LastSegment as NavigationPropertySegment;
                 if (trailingNavPropSegment != null)
                 {
-                    if (selectItems.OfType<PathSelectItem>().Any(i => i.SelectedPath.Equals(pathSelectItem.SelectedPath)))
+                    foreach (SelectItem existing in selectItems)
                     {
-                        return;
+                        if (existing is PathSelectItem existingPath && existingPath.SelectedPath.Equals(pathSelectItem.SelectedPath))
+                        {
+                            return;
+                        }
                     }
                 }
             }
 
-            // if the selected item is "*", filter the existing property selection.
-            wildcardSelectItem = itemToAdd as WildcardSelectItem;
-            if (wildcardSelectItem != null)
+            // Only the first wildcard owns subsumed properties; retain later wildcard nodes unchanged.
+            if (firstWildcard == null && itemToAdd is WildcardSelectItem wildcardSelectItem)
             {
-                List<SelectItem> shouldFilter = selectItems.Where(s => IsStructuralSelectionItem(s)).ToList();
-                wildcardSelectItem.AddSubsumed(shouldFilter);
-                foreach (var filterItem in shouldFilter)
+                int retained = 0;
+                for (int i = 0; i < selectItems.Count; i++)
                 {
-                    selectItems.Remove(filterItem);
+                    SelectItem existing = selectItems[i];
+                    if (IsStructuralSelectionItem(existing))
+                    {
+                        wildcardSelectItem.AddSubsumed(existing);
+                    }
+                    else
+                    {
+                        selectItems[retained++] = existing;
+                    }
                 }
+
+                selectItems.RemoveRange(retained, selectItems.Count - retained);
+                firstWildcard = wildcardSelectItem;
             }
 
             selectItems.Add(itemToAdd);
