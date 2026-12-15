@@ -5,8 +5,10 @@
 //---------------------------------------------------------------------
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Microsoft.OData.Edm;
 using Microsoft.OData.Tests.UriParser.Binders;
 using Microsoft.OData.UriParser;
@@ -17,6 +19,107 @@ namespace Microsoft.OData.Tests.UriParser.Extensions.Binders
 {
     public class ApplyBinderTests
     {
+        [Fact]
+        public void AggregateAliasesEnumerateSourceOnce()
+        {
+            var source = new CountingList<AggregateExpressionBase>();
+            IEdmTypeReference type = EdmCoreModel.Instance.GetInt32(false);
+            for (int i = 0; i < 256; i++)
+            {
+                source.Add(new AggregateExpression(new ConstantNode(i), AggregationMethod.Sum, "Alias" + i, type));
+            }
+
+            var binder = new ApplyBinder(FakeBindMethods.BindSingleComplexProperty, _bindingState);
+            typeof(ApplyBinder).GetField("aggregateExpressionsCache", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(binder, source);
+            var lookup = typeof(ApplyBinder).GetMethod("GetTypeReferenceByPropertyName", BindingFlags.Instance | BindingFlags.NonPublic).CreateDelegate<Func<string, IEdmTypeReference>>(binder);
+            for (int i = 0; i < 256; i++)
+            {
+                Assert.Same(type, lookup("Alias255"));
+            }
+
+            Assert.Equal(1, source.Enumerations);
+            Assert.Equal(256, source.Reads);
+        }
+
+        [Fact]
+        public void AggregateAliasIndexPreservesFirstTypeIncludingNull()
+        {
+            IEdmTypeReference first = EdmCoreModel.Instance.GetInt32(false);
+            IEdmTypeReference second = EdmCoreModel.Instance.GetDouble(true);
+            var source = new AggregateExpressionBase[]
+            {
+                new AggregateCollectionExpression(FakeBindMethods.FakeCollectionPropertyAccessNode, AggregationMethodDefinition.Sum, "Value", second),
+                new EntitySetAggregateExpression(new CollectionNavigationNode(FakeBindMethods.FakePersonNode, HardCodedTestModel.GetPersonMyPaintingsNavProp(), new EdmPathExpression("MyPaintings")), new[] { new AggregateExpression(new ConstantNode(1), AggregationMethod.Sum, "Nested", second) }),
+                new AggregateExpression(new ConstantNode(1), AggregationMethod.Sum, "Value", first),
+                new AggregateExpression(new ConstantNode(1), AggregationMethod.Sum, "Value", second),
+                new AggregateExpression(new ConstantNode(1), AggregationMethod.Sum, "Null", null),
+                new AggregateExpression(new ConstantNode(1), AggregationMethod.Sum, "Null", second),
+                new AggregateExpression(new ConstantNode(1), AggregationMethod.Sum, "value", second),
+                new AggregateExpression(new ConstantNode(1), AggregationMethod.Sum, "", second)
+            };
+            var binder = new ApplyBinder(FakeBindMethods.BindSingleComplexProperty, _bindingState);
+            typeof(ApplyBinder).GetField("aggregateExpressionsCache", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(binder, source);
+            var lookup = typeof(ApplyBinder).GetMethod("GetTypeReferenceByPropertyName", BindingFlags.Instance | BindingFlags.NonPublic).CreateDelegate<Func<string, IEdmTypeReference>>(binder);
+            Assert.Same(first, lookup("Value"));
+            Assert.Same(second, lookup("value"));
+            Assert.Null(lookup("Null"));
+            Assert.Null(lookup("missing"));
+            Assert.Null(lookup(null));
+            Assert.Null(lookup("MyPaintings"));
+            Assert.Null(lookup("Nested"));
+            Assert.Same(second, lookup(""));
+        }
+
+        [Theory]
+        [InlineData("aggregate(ID with sum as Value)/aggregate(Value with average as Value)/aggregate(Value with sum as Final)")]
+        [InlineData("groupby((Name),aggregate(ID with sum as Value))/groupby((Name),aggregate(Value with average as Value))/aggregate(Value with sum as Final)")]
+        [InlineData("aggregate(ID with sum as Value)/filter(Value gt 0)/compute(Value as Value)/aggregate(Value with average as Value)/aggregate(Value with sum as Final)")]
+        [InlineData("aggregate(ID with sum as Value)/groupby((Value))/aggregate(Value with average as Value)/aggregate(Value with sum as Final)")]
+        public void AggregateAliasReplacementRetainsTypesAcrossTransformations(string query)
+        {
+            var parser = new ODataQueryOptionParser(HardCodedTestModel.TestModel, HardCodedTestModel.GetPersonType(), HardCodedTestModel.GetPeopleSet(), new Dictionary<string, string> { { "$apply", query } });
+            ApplyClause apply = parser.ParseApply();
+            var final = Assert.IsType<AggregateTransformationNode>(apply.Transformations.Last());
+            AggregateExpression expression = Assert.IsType<AggregateExpression>(Assert.Single(final.AggregateExpressions));
+            Assert.Equal("Final", expression.Alias);
+            Assert.Equal(EdmPrimitiveTypeKind.Double, expression.TypeReference.PrimitiveKind());
+        }
+
+        private sealed class CountingList<T> : IList<T>
+        {
+            private readonly List<T> values = new List<T>();
+            public int Reads { get; private set; }
+            public int Enumerations { get; private set; }
+            public bool RejectRepeatedEnumeration { get; set; }
+            public int Count => values.Count;
+            public bool IsReadOnly => false;
+            public T this[int index] { get { Reads++; return values[index]; } set { values[index] = value; } }
+            public IEnumerator<T> GetEnumerator()
+            {
+                Enumerations++;
+                if (RejectRepeatedEnumeration && Enumerations > 1)
+                {
+                    throw new InvalidOperationException("The source was enumerated more than once.");
+                }
+
+                foreach (T value in values)
+                {
+                    Reads++;
+                    yield return value;
+                }
+            }
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            public void Add(T item) => values.Add(item);
+            public void Clear() => values.Clear();
+            public bool Contains(T item) => values.Contains(item);
+            public void CopyTo(T[] array, int index) { foreach (T value in this) { array[index++] = value; } }
+            public int IndexOf(T item) => values.IndexOf(item);
+            public void Insert(int index, T item) => values.Insert(index, item);
+            public bool Remove(T item) => values.Remove(item);
+            public void RemoveAt(int index) => values.RemoveAt(index);
+        }
+
         UriQueryExpressionParser _parser = new UriQueryExpressionParser(50);
 
         private static readonly ODataUriParserConfiguration _configuration =
