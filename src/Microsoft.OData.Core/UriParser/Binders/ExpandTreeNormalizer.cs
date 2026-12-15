@@ -27,12 +27,25 @@ namespace Microsoft.OData.UriParser
                 return null;
             }
 
-            // To normalize the expand tree we need to
-            // 1) invert the path tree on each of its expand term tokens
-            ExpandToken invertedPathTree = NormalizePaths(treeToNormalize);
+            List<ExpandTermToken> terms = treeToNormalize.ExpandTerms.ToList();
+            if (terms.Count == 0)
+            {
+                return new ExpandToken(terms);
+            }
 
-            // 2) combine terms that start with the path tree
-            return CombineTerms(invertedPathTree);
+            // Only a leaf without selection or expansion can skip recursive normalization.
+            if (terms.Count == 1 && terms[0].SelectOption == null && terms[0].ExpandOption == null)
+            {
+                terms[0].PathToProperty = terms[0].PathToProperty.Reverse();
+                return new ExpandToken(terms);
+            }
+
+            NormalizationContext context = new NormalizationContext();
+            // Reuse the snapshot so even a one-shot root source is consumed only once.
+            context.CacheTerms(treeToNormalize, terms);
+            // Finish reversing shared paths before using them as dictionary keys.
+            context.Normalize(treeToNormalize);
+            return CombineTerms(terms, true, context);
         }
 
         /// <summary>
@@ -72,32 +85,8 @@ namespace Microsoft.OData.UriParser
         /// <returns>A new tree with all redundant terms collapsed.</returns>
         public static ExpandToken CombineTerms(ExpandToken treeToCollapse)
         {
-            var combinedTerms = new Dictionary<PathSegmentToken, ExpandTermToken>(new PathSegmentTokenEqualityComparer());
-            foreach (ExpandTermToken termToken in treeToCollapse.ExpandTerms)
-            {
-                ExpandTermToken finalTermToken = termToken;
-                if (termToken.ExpandOption != null)
-                {
-                    ExpandToken newSubExpand = CombineTerms(termToken.ExpandOption);
-                    finalTermToken = new ExpandTermToken(
-                                                              termToken.PathToNavigationProp,
-                                                              termToken.FilterOption,
-                                                              termToken.OrderByOptions,
-                                                              termToken.TopOption,
-                                                              termToken.SkipOption,
-                                                              termToken.CountQueryOption,
-                                                              termToken.LevelsOption,
-                                                              termToken.SearchOption,
-                                                              RemoveDuplicateSelect(termToken.SelectOption),
-                                                              newSubExpand,
-                                                              termToken.ComputeOption,
-                                                              termToken.ApplyOptions);
-                }
-
-                AddOrCombine(combinedTerms, finalTermToken);
-            }
-
-            return new ExpandToken(combinedTerms.Values);
+            NormalizationContext context = new NormalizationContext();
+            return CombineTerms(context.Terms(treeToCollapse), true, context);
         }
 
         /// <summary>
@@ -110,21 +99,9 @@ namespace Microsoft.OData.UriParser
         {
             Debug.Assert(new PathSegmentTokenEqualityComparer().Equals(existingToken.PathToNavigationProp, newToken.PathToNavigationProp), "Paths should be equal.");
 
-            List<ExpandTermToken> childNodes = CombineChildNodes(existingToken, newToken).ToList();
-            SelectToken combinedSelects = CombineSelects(existingToken, newToken);
-            return new ExpandTermToken(
-                    existingToken.PathToNavigationProp,
-                    existingToken.FilterOption,
-                    existingToken.OrderByOptions,
-                    existingToken.TopOption,
-                    existingToken.SkipOption,
-                    existingToken.CountQueryOption,
-                    existingToken.LevelsOption,
-                    existingToken.SearchOption,
-                    combinedSelects,
-                    new ExpandToken(childNodes),
-                    existingToken.ComputeOption,
-                    existingToken.ApplyOptions);
+            NormalizationContext context = new NormalizationContext();
+            // Groups prefer their final term; this overload prefers existingToken.
+            return CombineTermGroup(new List<ExpandTermToken> { newToken, existingToken }, false, context);
         }
 
         /// <summary>
@@ -140,84 +117,173 @@ namespace Microsoft.OData.UriParser
                 return ODataUtils.GetEmptyArray<ExpandTermToken>();
             }
 
-            var childNodes = new Dictionary<PathSegmentToken, ExpandTermToken>(new PathSegmentTokenEqualityComparer());
-            if (existingToken.ExpandOption != null)
-            {
-                AddChildOptionsToDictionary(existingToken, childNodes);
-            }
-
-            if (newToken.ExpandOption != null)
-            {
-                AddChildOptionsToDictionary(newToken, childNodes);
-            }
-
-            return childNodes.Values;
+            return CombineChildNodes(new List<ExpandTermToken> { newToken, existingToken }, false, new NormalizationContext()).ExpandTerms;
         }
 
-        /// <summary>
-        /// Add child options to a new dictionary
-        /// </summary>
-        /// <param name="newToken">the token with child nodes to add to the dictionary</param>
-        /// <param name="combinedTerms">dictionary to add child nodes to</param>
-        private static void AddChildOptionsToDictionary(ExpandTermToken newToken, Dictionary<PathSegmentToken, ExpandTermToken> combinedTerms)
+        private static ExpandToken CombineTerms(IEnumerable<ExpandTermToken> terms, bool normalizeChildren, NormalizationContext context)
         {
-            foreach (ExpandTermToken expandedTerm in newToken.ExpandOption.ExpandTerms)
+            Dictionary<PathSegmentToken, List<ExpandTermToken>> index = new Dictionary<PathSegmentToken, List<ExpandTermToken>>(new PathSegmentTokenEqualityComparer());
+            List<List<ExpandTermToken>> groups = new List<List<ExpandTermToken>>();
+            foreach (ExpandTermToken term in terms)
             {
-                AddOrCombine(combinedTerms, expandedTerm);
+                if (!index.TryGetValue(term.PathToNavigationProp, out List<ExpandTermToken> group))
+                {
+                    group = new List<ExpandTermToken>(1);
+                    index.Add(term.PathToNavigationProp, group);
+                    groups.Add(group);
+                }
+
+                group.Add(term);
             }
+
+            List<ExpandTermToken> combined = new List<ExpandTermToken>(groups.Count);
+            foreach (List<ExpandTermToken> group in groups)
+            {
+                combined.Add(CombineTermGroup(group, normalizeChildren, context));
+            }
+
+            return new ExpandToken(combined);
         }
 
-        /// <summary>
-        /// Adds the expand token to the dictionary or combines it with an existing  or combines it with another existing token with an equivalent path.
-        /// </summary>
-        /// <param name="combinedTerms">The combined terms dictionary.</param>
-        /// <param name="expandedTerm">The expanded term to add or combine.</param>
-        private static void AddOrCombine(IDictionary<PathSegmentToken, ExpandTermToken> combinedTerms, ExpandTermToken expandedTerm)
+        private static ExpandTermToken CombineTermGroup(List<ExpandTermToken> terms, bool normalizeChildren, NormalizationContext context)
         {
-            ExpandTermToken existingTerm;
-            if (combinedTerms.TryGetValue(expandedTerm.PathToNavigationProp, out existingTerm))
+            ExpandTermToken preferred = terms[terms.Count - 1];
+            if (terms.Count == 1 && (!normalizeChildren || preferred.ExpandOption == null))
             {
-                combinedTerms[expandedTerm.PathToNavigationProp] = CombineTerms(expandedTerm, existingTerm);
+                return preferred;
             }
-            else
-            {
-                combinedTerms.Add(expandedTerm.PathToNavigationProp, expandedTerm);
-            }
+
+            ExpandToken children = CombineChildNodes(terms, normalizeChildren, context);
+            SelectToken selections = CombineSelects(terms, normalizeChildren, context);
+            return new ExpandTermToken(preferred.PathToNavigationProp, preferred.FilterOption, preferred.OrderByOptions, preferred.TopOption, preferred.SkipOption, preferred.CountQueryOption, preferred.LevelsOption, preferred.SearchOption, selections, children, preferred.ComputeOption, preferred.ApplyOptions);
         }
 
-        /// <summary>
-        /// Combine together the select clauses of two ExpandTermTokens
-        /// </summary>
-        /// <param name="existingToken">the already existing expand term token</param>
-        /// <param name="newToken">the new expand term token to be added</param>
-        /// <returns>A new select term containing each of the selected entries.</returns>
-        private static SelectToken CombineSelects(ExpandTermToken existingToken, ExpandTermToken newToken)
+        private static ExpandToken CombineChildNodes(List<ExpandTermToken> terms, bool normalizeChildren, NormalizationContext context)
         {
-            if (existingToken.SelectOption == null)
+            List<ExpandTermToken> children = new List<ExpandTermToken>();
+            // Each original binary merge places the preferred parent's children first.
+            for (int i = terms.Count - 1; i >= 0; i--)
             {
-                return newToken.SelectOption;
+                if (terms[i].ExpandOption != null)
+                {
+                    children.AddRange(context.Terms(terms[i].ExpandOption));
+                }
             }
 
-            if (newToken.SelectOption == null)
-            {
-                return existingToken.SelectOption;
-            }
-
-            List<PathSegmentToken> newSelects = existingToken.SelectOption.Properties.ToList();
-            newSelects.AddRange(newToken.SelectOption.Properties);
-            return new SelectToken(newSelects.Distinct(new PathSegmentTokenEqualityComparer()));
+            return CombineTerms(children, normalizeChildren, context);
         }
 
-        /// <summary>
-        /// Get rid of duplicate selected item in SelectToken
-        /// </summary>
-        /// <param name="selectToken">Select token to be dealt with</param>
-        /// <returns>A new select term containing each of the </returns>
-        private static SelectToken RemoveDuplicateSelect(SelectToken selectToken)
+        private static SelectToken CombineSelects(List<ExpandTermToken> terms, bool normalizeChildren, NormalizationContext context)
         {
-            return selectToken != null
-                    ? new SelectToken(selectToken.Properties.Distinct(new PathSegmentTokenEqualityComparer()))
-                    : null;
+            SelectToken selection = null;
+            bool distinct = false;
+            for (int i = terms.Count - 1; i >= 0; i--)
+            {
+                if (terms[i].SelectOption != null)
+                {
+                    if (selection != null)
+                    {
+                        distinct = true;
+                        break;
+                    }
+
+                    selection = terms[i].SelectOption;
+                    // A single selection is deduplicated only when its parent is rebuilt recursively.
+                    distinct = normalizeChildren && terms[i].ExpandOption != null;
+                }
+            }
+
+            if (selection == null || !distinct)
+            {
+                return selection;
+            }
+
+            HashSet<PathSegmentToken> seen = new HashSet<PathSegmentToken>(new PathSegmentTokenEqualityComparer());
+            List<PathSegmentToken> paths = new List<PathSegmentToken>();
+            for (int i = terms.Count - 1; i >= 0; i--)
+            {
+                if (terms[i].SelectOption != null)
+                {
+                    foreach (SelectTermToken term in context.Selections(terms[i].SelectOption))
+                    {
+                        if (seen.Add(term.PathToProperty))
+                        {
+                            paths.Add(term.PathToProperty);
+                        }
+                    }
+                }
+            }
+
+            return new SelectToken(paths);
+        }
+
+        private sealed class NormalizationContext
+        {
+            private readonly Dictionary<ExpandToken, List<ExpandTermToken>> expands = new Dictionary<ExpandToken, List<ExpandTermToken>>(ReferenceEqualityComparer.Instance);
+            private readonly Dictionary<SelectToken, List<SelectTermToken>> selects = new Dictionary<SelectToken, List<SelectTermToken>>(ReferenceEqualityComparer.Instance);
+            private readonly HashSet<ExpandTermToken> normalizedTerms = new HashSet<ExpandTermToken>(ReferenceEqualityComparer.Instance);
+
+            public void CacheTerms(ExpandToken token, List<ExpandTermToken> terms)
+            {
+                expands.Add(token, terms);
+            }
+
+            public List<ExpandTermToken> Terms(ExpandToken token)
+            {
+                IEnumerable<ExpandTermToken> source = token.ExpandTerms;
+                if (!expands.TryGetValue(token, out List<ExpandTermToken> terms))
+                {
+                    terms = source.ToList();
+                    expands.Add(token, terms);
+                }
+
+                return terms;
+            }
+
+            public List<SelectTermToken> Selections(SelectToken token)
+            {
+                if (!selects.TryGetValue(token, out List<SelectTermToken> terms))
+                {
+                    terms = token.SelectTerms.ToList();
+                    selects.Add(token, terms);
+                }
+
+                return terms;
+            }
+
+            public void Normalize(ExpandToken token)
+            {
+                foreach (ExpandTermToken term in Terms(token))
+                {
+                    if (!normalizedTerms.Add(term))
+                    {
+                        continue;
+                    }
+
+                    term.PathToProperty = term.PathToProperty.Reverse();
+                    if (term.SelectOption != null)
+                    {
+                        NormalizeSelect(term.SelectOption);
+                    }
+
+                    if (term.ExpandOption != null)
+                    {
+                        Normalize(term.ExpandOption);
+                    }
+                }
+            }
+
+            private void NormalizeSelect(SelectToken token)
+            {
+                foreach (SelectTermToken term in Selections(token))
+                {
+                    term.PathToProperty = term.PathToProperty.Reverse();
+                    if (term.SelectOption != null)
+                    {
+                        NormalizeSelect(term.SelectOption);
+                    }
+                }
+            }
         }
     }
 }
