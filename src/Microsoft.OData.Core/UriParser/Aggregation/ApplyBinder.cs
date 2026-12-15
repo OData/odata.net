@@ -372,31 +372,28 @@ namespace Microsoft.OData.UriParser.Aggregation
         private GroupByTransformationNode BindGroupByToken(GroupByToken token)
         {
             List<GroupByPropertyNode> properties = new List<GroupByPropertyNode>();
+            HashSet<EndPathToken> newProperties = new HashSet<EndPathToken>();
+            Dictionary<IList<GroupByPropertyNode>, Dictionary<string, GroupByPropertyNode>> indexes = null;
 
             foreach (EndPathToken propertyToken in token.Properties)
             {
                 QueryNode bindResult = this.bindMethod(propertyToken);
 
-                if (bindResult is SingleValuePropertyAccessNode property)
-                {
-                    RegisterProperty(properties, ReversePropertyPath(property));
-                }
-                else if (bindResult is SingleComplexNode complexProperty)
-                {
-                    RegisterProperty(properties, ReversePropertyPath(complexProperty));
-                }
-                else if (bindResult is SingleValueOpenPropertyAccessNode openProperty)
-                {
-                    RegisterProperty(properties, ReversePropertyPath(openProperty));
-                }
-                else
+                if (bindResult is not SingleValuePropertyAccessNode && bindResult is not SingleComplexNode && bindResult is not SingleValueOpenPropertyAccessNode)
                 {
                     throw new ODataException(
                         Error.Format(SRResources.ApplyBinder_GroupByPropertyNotPropertyAccessValue, propertyToken.Identifier));
                 }
-            }
 
-            var newProperties = new HashSet<EndPathToken>(((GroupByToken)token).Properties);
+                Stack<SingleValueNode> propertyStack = ReversePropertyPath((SingleValueNode)bindResult);
+                if (indexes == null && propertyStack.Count > 1)
+                {
+                    indexes = new Dictionary<IList<GroupByPropertyNode>, Dictionary<string, GroupByPropertyNode>>(ReferenceEqualityComparer.Instance);
+                }
+
+                RegisterProperty(properties, propertyStack, indexes);
+                newProperties.Add(propertyToken);
+            }
 
             TransformationNode aggregate = null;
             if (token.Child != null)
@@ -462,7 +459,7 @@ namespace Microsoft.OData.UriParser.Aggregation
             return result;
         }
 
-        private static void RegisterProperty(IList<GroupByPropertyNode> properties, Stack<SingleValueNode> propertyStack)
+        private static void RegisterProperty(IList<GroupByPropertyNode> properties, Stack<SingleValueNode> propertyStack, Dictionary<IList<GroupByPropertyNode>, Dictionary<string, GroupByPropertyNode>> indexes)
         {
             SingleValueNode property = propertyStack.Pop();
             string propertyName = GetNodePropertyName(property);
@@ -470,20 +467,37 @@ namespace Microsoft.OData.UriParser.Aggregation
             if (propertyStack.Count != 0)
             {
                 // Not at the leaf, let's add to the container.
-                GroupByPropertyNode containerProperty = properties.FirstOrDefault(p => p.Name == propertyName);
-                if (containerProperty == null)
+                if (!indexes.TryGetValue(properties, out Dictionary<string, GroupByPropertyNode> names))
+                {
+                    names = new Dictionary<string, GroupByPropertyNode>(StringComparer.Ordinal);
+                    // Match the first sibling without removing duplicate leaves from the public tree.
+                    foreach (GroupByPropertyNode sibling in properties)
+                    {
+                        names.TryAdd(sibling.Name, sibling);
+                    }
+
+                    indexes.Add(properties, names);
+                }
+
+                if (!names.TryGetValue(propertyName, out GroupByPropertyNode containerProperty))
                 {
                     // We do not have container yet. Create it.
                     containerProperty = new GroupByPropertyNode(propertyName, null);
                     properties.Add(containerProperty);
+                    names.Add(propertyName, containerProperty);
                 }
 
-                RegisterProperty(containerProperty.ChildTransformations, propertyStack);
+                RegisterProperty(containerProperty.ChildTransformations, propertyStack, indexes);
             }
             else
             {
                 // It's the leaf just add.
-                properties.Add(new GroupByPropertyNode(propertyName, property, property.TypeReference));
+                GroupByPropertyNode leaf = new GroupByPropertyNode(propertyName, property, property.TypeReference);
+                properties.Add(leaf);
+                if (indexes != null && indexes.TryGetValue(properties, out Dictionary<string, GroupByPropertyNode> names))
+                {
+                    names.TryAdd(propertyName, leaf);
+                }
             }
         }
 

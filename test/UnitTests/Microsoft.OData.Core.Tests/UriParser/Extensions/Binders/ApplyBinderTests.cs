@@ -20,6 +20,244 @@ namespace Microsoft.OData.Tests.UriParser.Extensions.Binders
     public class ApplyBinderTests
     {
         [Fact]
+        public void GroupByEnumeratesPropertiesOnce()
+        {
+            var source = new CountingList<EndPathToken> { RejectRepeatedEnumeration = true };
+            source.Add(new EndPathToken("Address", null));
+            source.Add(new EndPathToken("Address", null));
+            var token = new GroupByToken(source, null);
+            var binder = new ApplyBinder(FakeBindMethods.BindSingleComplexProperty, _bindingState);
+            GroupByTransformationNode result = Assert.IsType<GroupByTransformationNode>(Assert.Single(binder.BindApply(new[] { token }).Transformations));
+            Assert.Equal(2, result.GroupingProperties.Count());
+            Assert.Equal(1, source.Enumerations);
+        }
+
+        [Fact]
+        public void GroupByIndexesSiblingLookupOnce()
+        {
+            var properties = new CountingList<GroupByPropertyNode>();
+            for (int i = 0; i < 256; i++)
+            {
+                properties.Add(new GroupByPropertyNode("Other" + i, null));
+            }
+
+            var parent = new SingleValueOpenPropertyAccessNode(FakeBindMethods.FakePersonNode, "Parent");
+            var first = new GroupByPropertyNode("Parent", parent, null);
+            properties.Add(first);
+            var stacks = new Stack<SingleValueNode>[256];
+            for (int i = 0; i < stacks.Length; i++)
+            {
+                stacks[i] = new Stack<SingleValueNode>();
+                stacks[i].Push(new SingleValueOpenPropertyAccessNode(parent, "Child"));
+                stacks[i].Push(parent);
+            }
+
+            MethodInfo method = typeof(ApplyBinder).GetMethod("RegisterProperty", BindingFlags.Static | BindingFlags.NonPublic);
+            Action<IList<GroupByPropertyNode>, Stack<SingleValueNode>> register;
+            if (method.GetParameters().Length == 2)
+            {
+                register = method.CreateDelegate<Action<IList<GroupByPropertyNode>, Stack<SingleValueNode>>>();
+            }
+            else
+            {
+                Assert.Equal(3, method.GetParameters().Length);
+                var indexed = method.CreateDelegate<Action<IList<GroupByPropertyNode>, Stack<SingleValueNode>, Dictionary<IList<GroupByPropertyNode>, Dictionary<string, GroupByPropertyNode>>>>();
+                var indexes = new Dictionary<IList<GroupByPropertyNode>, Dictionary<string, GroupByPropertyNode>>(ReferenceEqualityComparer.Instance);
+                register = (siblings, stack) => indexed(siblings, stack, indexes);
+            }
+
+            foreach (Stack<SingleValueNode> stack in stacks)
+            {
+                register(properties, stack);
+            }
+
+            int reads = properties.Reads;
+            Assert.Equal(257, properties.Count);
+            Assert.Same(first, properties[256]);
+            Assert.Equal(256, first.ChildTransformations.Count);
+            Assert.All(first.ChildTransformations, child => Assert.Equal("Child", child.Name));
+            Assert.True(reads <= 4 * (257 + 256 + 512), $"Read {reads} sibling entries.");
+        }
+
+        [Theory]
+        [InlineData("groupby((MyAddress,MyAddress/City,MyAddress,MyAddress/City))", true)]
+        [InlineData("groupby((MyAddress/City,MyAddress,MyAddress/City,MyAddress))", false)]
+        public void GroupByPreservesDuplicateLeavesAndFirstMatchingContainer(string query, bool leafFirst)
+        {
+            var parser = new ODataQueryOptionParser(HardCodedTestModel.TestModel, HardCodedTestModel.GetPersonType(), HardCodedTestModel.GetPeopleSet(), new Dictionary<string, string> { { "$apply", query } });
+            GroupByTransformationNode group = Assert.IsType<GroupByTransformationNode>(Assert.Single(parser.ParseApply().Transformations));
+            GroupByPropertyNode[] roots = group.GroupingProperties.ToArray();
+            Assert.Equal(leafFirst ? 2 : 3, roots.Length);
+            Assert.All(roots, root => Assert.Equal("MyAddress", root.Name));
+            Assert.Equal(leafFirst, roots[0].Expression != null);
+            Assert.Equal(new[] { "City", "City" }, roots[0].ChildTransformations.Select(child => child.Name));
+            Assert.All(roots.Skip(1), root => Assert.Empty(root.ChildTransformations));
+        }
+
+        [Fact]
+        public void GroupByKeepsRepeatedIntermediateNamesScopedToTheirParents()
+        {
+            string query = "groupby((MyAddress/NextHome/City,MyFavoritePainting/ArtistAddress/NextHome/City,MyAddress/NextHome/City))";
+            var parser = new ODataQueryOptionParser(HardCodedTestModel.TestModel, HardCodedTestModel.GetPersonType(), HardCodedTestModel.GetPeopleSet(), new Dictionary<string, string> { { "$apply", query } });
+            GroupByTransformationNode group = Assert.IsType<GroupByTransformationNode>(Assert.Single(parser.ParseApply().Transformations));
+            GroupByPropertyNode[] roots = group.GroupingProperties.ToArray();
+            Assert.Equal(new[] { "MyAddress", "MyFavoritePainting" }, roots.Select(root => root.Name));
+            GroupByPropertyNode firstHome = Assert.Single(roots[0].ChildTransformations);
+            GroupByPropertyNode artistAddress = Assert.Single(roots[1].ChildTransformations);
+            Assert.Equal("ArtistAddress", artistAddress.Name);
+            GroupByPropertyNode secondHome = Assert.Single(artistAddress.ChildTransformations);
+            Assert.Equal("NextHome", firstHome.Name);
+            Assert.Equal("NextHome", secondHome.Name);
+            Assert.NotSame(firstHome, secondHome);
+            Assert.Equal(new[] { "City", "City" }, firstHome.ChildTransformations.Select(child => child.Name));
+            Assert.Equal("City", Assert.Single(secondHome.ChildTransformations).Name);
+            Assert.All(firstHome.ChildTransformations.Concat(secondHome.ChildTransformations), child => Assert.Empty(child.ChildTransformations));
+        }
+
+        [Fact]
+        public void EmptyApplyAndGroupByRetainExpectedBindingState()
+        {
+            int calls = 0;
+            var metadata = new MetadataBinder(_bindingState);
+            var binder = new ApplyBinder(token => { calls++; return metadata.Bind(token); }, _bindingState);
+            var previousNames = _bindingState.AggregatedPropertyNames;
+            bool collapsed = _bindingState.IsCollapsed;
+            Assert.Empty(binder.BindApply(Array.Empty<QueryToken>()).Transformations);
+            Assert.Same(previousNames, _bindingState.AggregatedPropertyNames);
+            Assert.Equal(collapsed, _bindingState.IsCollapsed);
+            var input = new GroupByToken(Array.Empty<EndPathToken>(), null);
+            var group = Assert.IsType<GroupByTransformationNode>(Assert.Single(binder.BindApply(new[] { input }).Transformations));
+            Assert.Empty(group.GroupingProperties);
+            Assert.Null(group.ChildTransformations);
+            Assert.True(_bindingState.IsCollapsed);
+            Assert.Empty(_bindingState.AggregatedPropertyNames);
+            Assert.Equal(0, calls);
+        }
+
+        [Fact]
+        public void GroupByBindingFailureDoesNotPublishStateAndAllowsFreshRetry()
+        {
+            var failure = new InvalidOperationException("Property binding stopped.");
+            var metadata = new MetadataBinder(_bindingState);
+            bool fail = true;
+            int calls = 0;
+            var binder = new ApplyBinder(token =>
+            {
+                calls++;
+                if (fail && token is EndPathToken path && path.Identifier == "Name")
+                {
+                    throw failure;
+                }
+
+                return metadata.Bind(token);
+            }, _bindingState);
+            var previousNames = _bindingState.AggregatedPropertyNames;
+            bool collapsed = _bindingState.IsCollapsed;
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => binder.BindApply(_parser.ParseApply("groupby((MyAddress/City,Name))"))));
+            Assert.Equal(2, calls);
+            Assert.Same(previousNames, _bindingState.AggregatedPropertyNames);
+            Assert.Equal(collapsed, _bindingState.IsCollapsed);
+            fail = false;
+            var group = Assert.IsType<GroupByTransformationNode>(Assert.Single(binder.BindApply(_parser.ParseApply("groupby((MyAddress/City))")).Transformations));
+            GroupByPropertyNode address = Assert.Single(group.GroupingProperties);
+            Assert.Equal("MyAddress", address.Name);
+            Assert.Equal("City", Assert.Single(address.ChildTransformations).Name);
+            Assert.True(_bindingState.IsCollapsed);
+            Assert.Equal(3, calls);
+        }
+
+        [Fact]
+        public void UnsupportedGroupByChildDoesNotPublishState()
+        {
+            var metadata = new MetadataBinder(_bindingState);
+            var binder = new ApplyBinder(metadata.Bind, _bindingState);
+            var previousNames = _bindingState.AggregatedPropertyNames;
+            bool collapsed = _bindingState.IsCollapsed;
+            var properties = new[] { new EndPathToken("Name", null) };
+            var unsupported = new GroupByToken(properties, new ComputeToken(Array.Empty<ComputeExpressionToken>()));
+            Assert.Throws<ODataException>(() => binder.BindApply(new[] { unsupported }));
+            Assert.Same(previousNames, _bindingState.AggregatedPropertyNames);
+            Assert.Equal(collapsed, _bindingState.IsCollapsed);
+            var supported = new GroupByToken(properties, null);
+            var group = Assert.IsType<GroupByTransformationNode>(Assert.Single(binder.BindApply(new[] { supported }).Transformations));
+            Assert.Equal("Name", Assert.Single(group.GroupingProperties).Name);
+        }
+
+        [Fact]
+        public void GroupByIndexesRetainOrdinalSiblingNames()
+        {
+            var model = new EdmModel();
+            var place = new EdmComplexType("Ordinal", "Place");
+            place.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+            var row = new EdmEntityType("Ordinal", "Row");
+            row.AddKeys(row.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false));
+            row.AddStructuralProperty("Place", new EdmComplexTypeReference(place, false));
+            row.AddStructuralProperty("place", new EdmComplexTypeReference(place, false));
+            var container = new EdmEntityContainer("Ordinal", "Container");
+            var rows = container.AddEntitySet("Rows", row);
+            model.AddElement(place);
+            model.AddElement(row);
+            model.AddElement(container);
+            var parser = new ODataQueryOptionParser(model, row, rows, new Dictionary<string, string> { { "$apply", "groupby((Place/Name,place/Name,Place/Name))" } });
+            var group = Assert.IsType<GroupByTransformationNode>(Assert.Single(parser.ParseApply().Transformations));
+            GroupByPropertyNode[] roots = group.GroupingProperties.ToArray();
+            Assert.Equal(new[] { "Place", "place" }, roots.Select(property => property.Name));
+            Assert.NotSame(roots[0], roots[1]);
+            Assert.Equal(new[] { "Name", "Name" }, roots[0].ChildTransformations.Select(property => property.Name));
+            Assert.Equal("Name", Assert.Single(roots[1].ChildTransformations).Name);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(16)]
+        [InlineData(32)]
+        [InlineData(64)]
+        public void GroupByRetainsDeepComplexPaths(int depth)
+        {
+            string path = "MyAddress/" + string.Concat(Enumerable.Repeat("NextHome/", depth)) + "City";
+            var parser = new ODataQueryOptionParser(HardCodedTestModel.TestModel, HardCodedTestModel.GetPersonType(), HardCodedTestModel.GetPeopleSet(), new Dictionary<string, string> { { "$apply", "groupby((" + path + "))" } });
+            var group = Assert.IsType<GroupByTransformationNode>(Assert.Single(parser.ParseApply().Transformations));
+            GroupByPropertyNode current = Assert.Single(group.GroupingProperties);
+            Assert.Equal("MyAddress", current.Name);
+            for (int level = 0; level < depth; level++)
+            {
+                current = Assert.Single(current.ChildTransformations);
+                Assert.Equal("NextHome", current.Name);
+                Assert.Null(current.Expression);
+            }
+
+            GroupByPropertyNode leaf = Assert.Single(current.ChildTransformations);
+            Assert.Equal("City", leaf.Name);
+            Assert.IsType<SingleValuePropertyAccessNode>(leaf.Expression);
+            Assert.Empty(leaf.ChildTransformations);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(1024)]
+        [InlineData(4096)]
+        public void GroupByRetainsWideDuplicateLeaves(int count)
+        {
+            string query = "groupby((" + string.Join(",", Enumerable.Repeat("MyAddress/City", count)) + "))";
+            var parser = new ODataQueryOptionParser(HardCodedTestModel.TestModel, HardCodedTestModel.GetPersonType(), HardCodedTestModel.GetPeopleSet(), new Dictionary<string, string> { { "$apply", query } });
+            var group = Assert.IsType<GroupByTransformationNode>(Assert.Single(parser.ParseApply().Transformations));
+            GroupByPropertyNode root = Assert.Single(group.GroupingProperties);
+            Assert.Equal("MyAddress", root.Name);
+            Assert.Equal(count, root.ChildTransformations.Count);
+            Assert.All(root.ChildTransformations, leaf =>
+            {
+                Assert.Equal("City", leaf.Name);
+                Assert.IsType<SingleValuePropertyAccessNode>(leaf.Expression);
+                Assert.Empty(leaf.ChildTransformations);
+            });
+            if (count > 1)
+            {
+                Assert.NotSame(root.ChildTransformations[0], root.ChildTransformations[count - 1]);
+            }
+        }
+
+        [Fact]
         public void AggregateAliasesEnumerateSourceOnce()
         {
             var source = new CountingList<AggregateExpressionBase>();
