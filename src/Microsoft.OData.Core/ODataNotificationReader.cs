@@ -107,7 +107,7 @@ namespace Microsoft.OData
         /// <inheritdoc/>
         public override Task<int> ReadBlockAsync(char[] buffer, int index, int count)
         {
-            return this.ReadBlockAsync(buffer, index, count);
+            return this.textReader.ReadBlockAsync(buffer, index, count);
         }
 
         /// <inheritdoc/>
