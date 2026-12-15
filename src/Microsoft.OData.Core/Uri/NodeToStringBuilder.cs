@@ -517,10 +517,21 @@ namespace Microsoft.OData
             {
                 return expr;
             }
-            else
+
+            StringBuilder builder = new StringBuilder(expr);
+            while (orderByClause != null)
             {
-                return String.Concat(expr, ExpressionConstants.SymbolComma, this.TranslateOrderByClause(orderByClause));
+                builder.Append(ExpressionConstants.SymbolComma);
+                builder.Append(this.TranslateNode(orderByClause.Expression));
+                if (orderByClause.Direction == OrderByDirection.Descending)
+                {
+                    builder.Append(' ').Append(ExpressionConstants.KeywordDescending);
+                }
+
+                orderByClause = orderByClause.ThenBy;
             }
+
+            return builder.ToString();
         }
 
         /// <summary>Translates a <see cref="SearchClause"/> into a string.</summary>
