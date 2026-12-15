@@ -197,20 +197,21 @@ namespace Microsoft.OData
                 relativePath = UriUtils.UriToString(uri);
             }
 
-            // Trim the starting forward slashes as needed.
-            while (relativePath.StartsWith("/", StringComparison.Ordinal))
+            // Skip the same leading slashes without changing the URI used in diagnostics.
+            int start = 0;
+            while (start < relativePath.Length && relativePath[start] == '/')
             {
-                relativePath = relativePath.Substring(1);
+                start++;
             }
 
-            if (relativePath.Length > 0 && relativePath[0] == '$')
+            if (start < relativePath.Length && relativePath[start] == '$')
             {
                 // If the relative path starts with '$', find the request id reference optionally ended by '/'.
-                int idx = relativePath.IndexOf('/', 1);
+                int idx = relativePath.IndexOf('/', start + 1);
 
                 string referenceId = idx > 0
-                    ? relativePath.Substring(1, idx - 1)
-                    : relativePath.Substring(1);
+                    ? relativePath.Substring(start + 1, idx - start - 1)
+                    : relativePath.Substring(start + 1);
 
                 // Validate that dependsOn contains the Id reference.
                 // Note that the dependsOnRequestIds here is already flattened and consists of individual request
