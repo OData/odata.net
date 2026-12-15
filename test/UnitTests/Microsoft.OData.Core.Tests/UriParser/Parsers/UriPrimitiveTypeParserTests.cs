@@ -13,6 +13,35 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
 {
     public class UriPrimitiveTypeParserTests
     {
+        [Theory]
+        [InlineData("''", "")]
+        [InlineData("''''", "'")]
+        [InlineData("'North''Bay'", "North'Bay")]
+        [InlineData("'é😀''海'", "é😀'海")]
+        public void StringLiteralsRetainExactDecodedText(string literal, string expected)
+        {
+            bool parsed = UriPrimitiveTypeParser.Instance.TryParseUriStringToType(literal, EdmCoreModel.Instance.GetString(false), out object value, out UriLiteralParsingException error);
+            Assert.True(parsed);
+            Assert.Null(error);
+            Assert.Equal(expected, value);
+            Assert.True(LiteralParser.ForKeys(false).TryParseLiteral(typeof(string), literal, out object key));
+            Assert.Equal(expected, key);
+        }
+
+        [Theory]
+        [InlineData("'North'Bay'")]
+        [InlineData("'tail''")]
+        [InlineData("\"NorthBay\"")]
+        public void MalformedStringLiteralsRemainRejected(string literal)
+        {
+            bool parsed = UriPrimitiveTypeParser.Instance.TryParseUriStringToType(literal, EdmCoreModel.Instance.GetString(false), out object value, out UriLiteralParsingException error);
+            Assert.False(parsed);
+            Assert.Null(value);
+            Assert.Null(error);
+            Assert.False(LiteralParser.ForKeys(false).TryParseLiteral(typeof(string), literal, out object key));
+            Assert.Null(key);
+        }
+
         [Fact]
         public void InvalidDateTimeOffsetShouldReturnFalse()
         {

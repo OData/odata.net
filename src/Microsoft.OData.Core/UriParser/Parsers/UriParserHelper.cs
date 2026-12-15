@@ -62,26 +62,24 @@ namespace Microsoft.OData.UriParser
                 return false;
             }
 
-            string s = text.Substring(1, text.Length - 2);
-            int start = 0;
-            while (true)
+            // Validate every pair before replacing the caller's string on success.
+            int pairs = 0;
+            for (int i = 1; i < text.Length - 1; i++)
             {
-                int i = s.IndexOf(quote, start);
-                if (i < 0)
+                if (text[i] != quote)
                 {
-                    break;
+                    continue;
                 }
 
-                s = s.Remove(i, 1);
-                if (s.Length < i + 1 || s[i] != quote)
+                if (++i >= text.Length - 1 || text[i] != quote)
                 {
                     return false;
                 }
 
-                start = i + 1;
+                pairs++;
             }
 
-            text = s;
+            text = CreateUnquotedString(text, pairs);
             return true;
         }
 
@@ -100,22 +98,52 @@ namespace Microsoft.OData.UriParser
             Debug.Assert(quote == '\'', "quote == '\''");
             Debug.Assert(text[text.Length - 1] == '\'', "text should end with '\''.");
 
-            string s = text.Substring(1, text.Length - 2);
-            int start = 0;
-            while (true)
+            if (text.Length < 2)
             {
-                int i = s.IndexOf(quote, start);
-                if (i < 0)
-                {
-                    break;
-                }
-
-                Debug.Assert(i + 1 < s.Length && s[i + 1] == '\'', @"Each single quote should be properly escaped with double single quotes.");
-                s = s.Remove(i, 1);
-                start = i + 1;
+                return text.Substring(1, text.Length - 2);
             }
 
-            return s;
+            int pairs = 0;
+            for (int i = 1; i < text.Length - 1; i++)
+            {
+                if (text[i] != quote)
+                {
+                    continue;
+                }
+
+                Debug.Assert(i + 1 < text.Length - 1 && text[i + 1] == '\'', @"Each single quote should be properly escaped with double single quotes.");
+                if (++i == text.Length - 1)
+                {
+                    // Retain the unchecked loop's out-of-range start index for a trailing interior quote.
+                    text.IndexOf(quote, text.Length + 1);
+                }
+
+                pairs++;
+            }
+
+            return CreateUnquotedString(text, pairs);
+        }
+
+        private static string CreateUnquotedString(string text, int pairs)
+        {
+            if (pairs == 0)
+            {
+                return text.Substring(1, text.Length - 2);
+            }
+
+            return string.Create(text.Length - 2 - pairs, text, static (destination, source) =>
+            {
+                int target = 0;
+                for (int i = 1; i < source.Length - 1; i++)
+                {
+                    if (source[i] == source[0])
+                    {
+                        i++;
+                    }
+
+                    destination[target++] = source[i];
+                }
+            });
         }
 
         /// <summary>
