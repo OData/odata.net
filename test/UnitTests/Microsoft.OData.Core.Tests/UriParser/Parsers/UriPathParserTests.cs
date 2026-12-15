@@ -24,6 +24,129 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
             this.pathParser = new UriPathParser(uriParserSettings);
         }
 
+        [Theory]
+        [InlineData("One(((", new[] { "One(((" })]
+        [InlineData("One%28%28%28", new[] { "One(((" })]
+        [InlineData("One(('a/b')", new[] { "One(('a/b')" })]
+        [InlineData("One%28%28%27a/b%27%29", new[] { "One(('a/b')" })]
+        [InlineData("One(/Two('a/b')/Three", new[] { "One(", "Two('a/b')", "Three" })]
+        [InlineData("One('/Two('a/b')/Three", new[] { "One('", "Two('a/b')", "Three" })]
+        [InlineData("One((%27a%27%27/b%27)/Three", new[] { "One(('a''/b')", "Three" })]
+        [InlineData("One((%27a'%27/b%27)/Three", new[] { "One(('a''/b')", "Three" })]
+        [InlineData("One(('a%27'/b')/Three", new[] { "One(('a''/b')", "Three" })]
+        [InlineData("One((a)/Two((b)/Three", new[] { "One((a)", "Two((b)", "Three" })]
+        public void ParsePathPreservesSegmentationAfterFailedLookahead(string path, string[] expected)
+        {
+            var actual = this.pathParser.ParsePathIntoSegments(new Uri(this.baseUri, path), this.baseUri);
+
+            Assert.Equal(expected, actual);
+        }
+
+        [Fact]
+        public void ParsePathHandlesRepeatedUnmatchedOpenings()
+        {
+            string path = new string('(', 16);
+
+            var actual = this.pathParser.ParsePathIntoSegments(new Uri(this.baseUri, path), this.baseUri);
+
+            Assert.Equal(new[] { path }, actual);
+        }
+
+        [Theory]
+        [InlineData(0, 0, false)]
+        [InlineData(0, 0, true)]
+        [InlineData(4096, 0, false)]
+        [InlineData(4096, 0, true)]
+        [InlineData(0, 4096, false)]
+        [InlineData(0, 4096, true)]
+        [InlineData(4096, 4096, false)]
+        [InlineData(4096, 4096, true)]
+        public void ParsePathAllocatesLookaheadOnlyForTheRemainingSuffix(int basePrefixLength, int consumedPrefixLength, bool encoded)
+        {
+            const int iterations = 16;
+            var serviceBaseUri = new Uri("http://www.example.com/" + new string('b', basePrefixLength) + "/");
+            string consumedPrefix = new string('a', consumedPrefixLength);
+            var balancedUri = new Uri(serviceBaseUri, consumedPrefix + (encoded ? "One%281%29" : "One(1)"));
+            var fallbackUri = new Uri(serviceBaseUri, consumedPrefix + (encoded ? "One%28%28%28" : "One((("));
+
+            Assert.Equal(new[] { consumedPrefix + "One(1)" }, this.pathParser.ParsePathIntoSegments(balancedUri, serviceBaseUri));
+            Assert.Equal(new[] { consumedPrefix + "One(((" }, this.pathParser.ParsePathIntoSegments(fallbackUri, serviceBaseUri));
+
+            long beforeBalanced = GC.GetAllocatedBytesForCurrentThread();
+            for (int iteration = 0; iteration < iterations; iteration++)
+            {
+                this.pathParser.ParsePathIntoSegments(balancedUri, serviceBaseUri);
+            }
+
+            long balancedAllocations = GC.GetAllocatedBytesForCurrentThread() - beforeBalanced;
+            long beforeFallback = GC.GetAllocatedBytesForCurrentThread();
+            for (int iteration = 0; iteration < iterations; iteration++)
+            {
+                this.pathParser.ParsePathIntoSegments(fallbackUri, serviceBaseUri);
+            }
+
+            long fallbackAllocations = GC.GetAllocatedBytesForCurrentThread() - beforeFallback;
+            Assert.True(
+                fallbackAllocations <= balancedAllocations + iterations * 1024,
+                $"Expected bounded fallback allocations, but balanced and fallback parses allocated {balancedAllocations} and {fallbackAllocations} bytes.");
+        }
+
+        [Theory]
+        [InlineData(8, false)]
+        [InlineData(8, true)]
+        [InlineData(60000, false)]
+        [InlineData(60000, true)]
+        public void ParsePathAvoidsLookaheadTablesForSingleOpening(int suffixLength, bool encoded)
+        {
+            const int iterations = 4;
+            string suffix = new string('a', suffixLength);
+            Uri fallbackUri = new Uri(this.baseUri, (encoded ? "One%28" : "One(") + suffix);
+            Uri controlUri = new Uri(this.baseUri, (encoded ? "One%28%29" : "OneX") + suffix);
+            string fallbackSegment = "One(" + suffix;
+            string controlSegment = (encoded ? "One()" : "OneX") + suffix;
+
+            Assert.Equal(new[] { fallbackSegment }, this.pathParser.ParsePathIntoSegments(fallbackUri, this.baseUri));
+            Assert.Equal(new[] { controlSegment }, this.pathParser.ParsePathIntoSegments(controlUri, this.baseUri));
+
+            this.pathParser.ParsePathIntoSegments(fallbackUri, this.baseUri);
+            this.pathParser.ParsePathIntoSegments(controlUri, this.baseUri);
+
+            long beforeFallback = GC.GetAllocatedBytesForCurrentThread();
+            for (int iteration = 0; iteration < iterations; iteration++)
+            {
+                this.pathParser.ParsePathIntoSegments(fallbackUri, this.baseUri);
+            }
+
+            long fallbackAllocations = GC.GetAllocatedBytesForCurrentThread() - beforeFallback;
+            long beforeControl = GC.GetAllocatedBytesForCurrentThread();
+            for (int iteration = 0; iteration < iterations; iteration++)
+            {
+                this.pathParser.ParsePathIntoSegments(controlUri, this.baseUri);
+            }
+
+            long controlAllocations = GC.GetAllocatedBytesForCurrentThread() - beforeControl;
+            Assert.True(fallbackAllocations <= controlAllocations + iterations * 1024, $"Expected comparable single-opening allocations, but fallback and control parses allocated {fallbackAllocations} and {controlAllocations} bytes.");
+        }
+
+        [Fact]
+        public void ParsePathPreservesTheEmptyPath()
+        {
+            var actual = this.pathParser.ParsePathIntoSegments(this.baseUri, this.baseUri);
+
+            Assert.Empty(actual);
+        }
+
+        [Fact]
+        public void ParsePathPreservesConfiguredSegmentLimitsAfterFallback()
+        {
+            var parser = new UriPathParser(new ODataUriParserSettings { PathLimit = 1 });
+            var uri = new Uri(this.baseUri, "One(/Two('a/b')");
+
+            var exception = Assert.Throws<ODataException>(() => parser.ParsePathIntoSegments(uri, this.baseUri));
+
+            Assert.Equal(SRResources.UriQueryPathParser_TooManySegments, exception.Message);
+        }
+
         // TODO: Consider if we want to do anything special for the characters discussed here: http://blogs.msdn.com/b/peter_qian/archive/2010/05/25/using-wcf-data-service-with-restricted-characrters-as-keys.aspx
 
         [Fact]

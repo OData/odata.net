@@ -96,6 +96,9 @@ namespace Microsoft.OData.UriParser
                 int estimatedCapacity = fullPath.Length - startIndex;
                 StringBuilder sb = new StringBuilder(estimatedCapacity > 256 ? 256 : estimatedCapacity);
                 bool hasEncodedChars = false;
+                int[] nextOutsideQuote = null;
+                int lookaheadStartIndex = 0;
+                bool hasFailedParenthesisLookahead = false;
 
                 // Local helpers
                 // Matches "%27" (single quote encoded) at position i
@@ -126,6 +129,54 @@ namespace Microsoft.OData.UriParser
                     nextIndex = i;
 
                     return false;
+                }
+
+                // Built only after the allocation-free scan has failed and a later
+                // opening actually needs suffix reuse. Each entry is the next
+                // outside-quote boundary at or after that character position.
+                static int[] BuildParenthesisLookahead(string s, int startIndex)
+                {
+                    int suffixLength = s.Length - startIndex;
+                    int[] outsideQuote = new int[suffixLength + 1];
+                    int[] insideQuote = new int[suffixLength + 1];
+                    outsideQuote[suffixLength] = s.Length;
+                    insideQuote[suffixLength] = s.Length;
+
+                    for (int position = s.Length - 1; position >= startIndex; position--)
+                    {
+                        int offset = position - startIndex;
+                        int width = s[position] == '%' && position + 2 < s.Length ? 3 : 1;
+                        int next = position + width;
+                        bool quote = s[position] == '\'' || IsPercent27(s, position);
+                        if (quote)
+                        {
+                            bool escapedQuote = next < s.Length && (s[next] == '\'' || IsPercent27(s, next));
+                            insideQuote[offset] = escapedQuote
+                                ? insideQuote[next + (s[next] == '\'' ? 1 : 3) - startIndex]
+                                : next;
+                            outsideQuote[offset] = outsideQuote[insideQuote[next - startIndex] - startIndex];
+                        }
+                        else
+                        {
+                            insideQuote[offset] = insideQuote[next - startIndex];
+                            if (s[position] == ')' || IsPercent29(s, position) || s[position] == '/')
+                            {
+                                outsideQuote[offset] = position;
+                            }
+                            else if (s[position] == '(' || IsPercent28(s, position))
+                            {
+                                int closing = outsideQuote[next - startIndex];
+                                bool matched = closing < s.Length && (s[closing] == ')' || IsPercent29(s, closing));
+                                outsideQuote[offset] = matched ? outsideQuote[closing + (s[closing] == ')' ? 1 : 3) - startIndex] : closing;
+                            }
+                            else
+                            {
+                                outsideQuote[offset] = outsideQuote[next - startIndex];
+                            }
+                        }
+                    }
+
+                    return outsideQuote;
                 }
 
                 // Consume a *balanced* parenthetical block that begins at a raw '(' or encoded '%28'.
@@ -350,7 +401,32 @@ namespace Microsoft.OData.UriParser
                         // Attempt to consume a *balanced* parenthetical (key/function args). If successful,
                         // append it as a whole so that any '/' within quoted literals does not split the segment.
                         // If not successful (unbalanced/unterminated), fall back to literal scanning.
-                        if (TryConsumeParenBlock(fullPath, i, out int endParen, out bool blockHasEncodedChars))
+                        int endParen;
+                        bool blockHasEncodedChars;
+                        bool matched;
+                        if (nextOutsideQuote == null && !hasFailedParenthesisLookahead)
+                        {
+                            matched = TryConsumeParenBlock(fullPath, i, out endParen, out blockHasEncodedChars);
+                            if (!matched)
+                            {
+                                hasFailedParenthesisLookahead = true;
+                            }
+                        }
+                        else
+                        {
+                            if (nextOutsideQuote == null)
+                            {
+                                lookaheadStartIndex = i;
+                                nextOutsideQuote = BuildParenthesisLookahead(fullPath, i);
+                            }
+
+                            int closing = nextOutsideQuote[i + (c == '(' ? 1 : 3) - lookaheadStartIndex];
+                            matched = closing < fullPath.Length && (fullPath[closing] == ')' || IsPercent29(fullPath, closing));
+                            endParen = matched ? closing + (fullPath[closing] == ')' ? 1 : 3) : i;
+                            blockHasEncodedChars = matched && fullPath.IndexOf('%', i, endParen - i) >= 0;
+                        }
+
+                        if (matched)
                         {
                             sb.Append(fullPath, i, endParen - i);
                             if (blockHasEncodedChars)
