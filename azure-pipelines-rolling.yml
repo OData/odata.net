@@ -7,7 +7,8 @@ trigger:
   branches:
     include:
     - main
-    - dev-8.x
+    - release-7.x
+    - dev-9.x
    
 # Pull request (PR) triggers
 pr:
@@ -16,7 +17,18 @@ pr:
 
     include:
     - main
-    - dev-8.x
+    - release-7.x
+    - dev-9.x
+
+schedules:
+- cron: "0 2 * * Sat"
+  displayName: Weekly rolling build
+  branches:
+    include:
+    - main
+    - release-7.x
+    - dev-9.x
+  always: true
 
 resources:
   repositories:
