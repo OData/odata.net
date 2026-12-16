@@ -44,6 +44,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Reference Include="System.ServiceModel" />
     <Reference Include="..\..\..\..\CommonAssemblies\Microsoft.MadMan.3.1.112712.0\lib\net40\Microsoft.Test.DataDriven.dll">
       <Private>true</Private>
     </Reference>
@@ -133,6 +134,7 @@
     <Compile Include="ModelReferenceTests\ModelReferenceCUDTests.cs" />
     <Compile Include="ModelReferenceTests\ModelReferenceQueryTests.cs" />
     <Compile Include="ODataWCFServiceTests\AbstractEntityTypeTests.cs" />
+    <Compile Include="ODataWCFServiceTests\DataSourceManagerTests.cs" />
     <Compile Include="OperationTests\OperationClientTests.cs" />
     <Compile Include="PayloadValueConverterTests\PayloadValueConverterTests.cs" />
     <Compile Include="PluggableFormatServiceTests\PluggableFormatServiceTests.cs" />
