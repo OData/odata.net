@@ -35,7 +35,7 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
         public void SimpleKeySegmentWithDecimalKey()
         {
             var path = PathFunctionalTestsUtil.RunParsePath("Pet4Set(261210.08)");
-            path.LastSegment.ShouldBeSimpleKeySegment((decimal)261210.08);
+            path.LastSegment.ShouldBeSimpleKeySegment(261210.08m);
             Assert.Same(HardCodedTestModel.GetPet4Set(), path.NavigationSource());
         }
 
