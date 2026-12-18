@@ -126,7 +126,7 @@ namespace Microsoft.OData.Edm.Tests.Vocabularies
             // Assert
             Assert.NotNull(exp);
             EdmDecimalConstant constant = Assert.IsType<EdmDecimalConstant>(exp);
-            Assert.Equal((decimal)3.14, constant.Value);
+            Assert.Equal(3.14m, constant.Value);
         }
 
         [Fact]

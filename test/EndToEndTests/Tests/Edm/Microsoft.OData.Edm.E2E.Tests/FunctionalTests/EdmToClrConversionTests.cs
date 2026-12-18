@@ -179,10 +179,10 @@ public class EdmToClrConversionTests : EdmLibTestCaseBase
     public void Convert_DecimalValuesToClrType_Successfully()
     {
         EdmToClrConverter c = new EdmToClrConverter();
-        Assert.Equal((decimal)1.2, c.AsClrValue(new EdmDecimalConstant(1.2m), typeof(decimal)));
-        Assert.Equal((decimal)1.2, c.AsClrValue<decimal>(new EdmDecimalConstant(1.2m)));
+        Assert.Equal(1.2m, c.AsClrValue(new EdmDecimalConstant(1.2m), typeof(decimal)));
+        Assert.Equal(1.2m, c.AsClrValue<decimal>(new EdmDecimalConstant(1.2m)));
 
-        Assert.Equal((decimal)1.2, ((decimal?)c.AsClrValue(new EdmDecimalConstant(1.2m), typeof(decimal?))).Value);
+        Assert.Equal(1.2m, ((decimal?)c.AsClrValue(new EdmDecimalConstant(1.2m), typeof(decimal?))).Value);
         Assert.Null(c.AsClrValue(EdmNullExpression.Instance, typeof(decimal?)));
     }
 
