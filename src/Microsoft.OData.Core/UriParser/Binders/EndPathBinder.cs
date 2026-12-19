@@ -218,8 +218,7 @@ namespace Microsoft.OData.UriParser
             }
             else
             {
-                RangeVariable implicitRangeVariable = state.ImplicitRangeVariable;
-                return NodeFactory.CreateRangeVariableReferenceNode(implicitRangeVariable);
+                return CreateParentFromImplicitRangeVariable(state);
             }
         }
 
