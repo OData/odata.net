@@ -12,7 +12,7 @@ namespace Microsoft.OData.Edm
     /// <summary>
     /// TimeOfDay type for Edm.TimeOfDay
     /// </summary>
-    [Obsolete("Microsoft.OData.Edm.TimeOfDay will be removed in ODL 9 and replaced with System.TimeOnly.", false)]
+    /// <remarks>Deprecated. Planned for replacement by <see cref="TimeOnly"/> in ODL 9. This type remains supported in ODL 8.</remarks>
     public struct TimeOfDay : IComparable, IComparable<TimeOfDay>, IEquatable<TimeOfDay>
     {
         /// <summary>

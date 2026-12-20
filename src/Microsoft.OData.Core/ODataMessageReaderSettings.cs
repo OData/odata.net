@@ -194,14 +194,14 @@ namespace Microsoft.OData
         /// <summary>
         /// Whether to read untyped values as a raw string.
         /// </summary>
-        [Obsolete("ReadUntypedAsString is deprecated and will be dropped in a future release. Please use 'PrimitiveTypeResolver' for primitive unknown types.")]
+        /// <remarks>Deprecated. Planned for removal in a future major release. Use <see cref="PrimitiveTypeResolver"/> for unknown primitive types instead.</remarks>
         public bool ReadUntypedAsString { get; set; }
 
         /// <summary>
         /// Func to evaluate whether a property should be read as a stream.  Note that IEdmProperty may be null when reading
         /// within a collection
         /// </summary>
-        /// <Remarks>
+        /// <remarks>
         /// Function takes:
         /// * Primitive type of the value being read, or null if unknown
         /// * Whether the value being read is a collection
@@ -209,8 +209,8 @@ namespace Microsoft.OData
         /// * The property being read (null for dynamic property or value within a collection)
         /// Function returns:
         /// * True, to have the value streamed, otherwise false
-        /// </Remarks>
-        [Obsolete("Use 'ShouldReadPropertyAsStream' instead, which provides access to property annotations. ReadAsStreamFunc will be removed in a future ODL 9 release.")]
+        /// Deprecated. Planned for removal in ODL 9. Use <see cref="ShouldReadPropertyAsStream"/> instead to access property annotations.
+        /// </remarks>
         public Func<IEdmPrimitiveType, bool, string, IEdmProperty, bool> ReadAsStreamFunc { get; set; }
 
         /// <summary>

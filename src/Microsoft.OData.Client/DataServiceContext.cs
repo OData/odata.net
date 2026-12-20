@@ -495,8 +495,8 @@ namespace Microsoft.OData.Client
         /// the target data service for it to have effect on the on the request.
         /// The value may be changed between requests to a data service and the new value
         /// will be picked up by the next data service request.
+        /// Deprecated. Planned for removal in a future major release. Use <c>IHttpClientFactory</c> to configure the timeout instead.
         /// </remarks>
-        [Obsolete("The Timeout property is obsolete. Use IHttpClientFactory to configure the timeout.")]
         public virtual int Timeout
         {
             get
@@ -668,7 +668,7 @@ namespace Microsoft.OData.Client
         /// When true, a Where clause that has only the key property in the predicate generates a $filter query option, otherwise a key segment is generated.
         /// The default value is true.
         /// </summary>
-        [Obsolete("This property will be removed in a future major release. The ByKey method should be used to generate an OData URL with key segment.")]
+        /// <remarks>Deprecated. Planned for removal in a future major release. Use <c>ByKey</c> to generate an OData URL with a key segment instead.</remarks>
         public virtual bool KeyComparisonGeneratesFilterQuery
         {
             get { return this.keyComparisonGeneratesFilterQuery; }

@@ -408,7 +408,8 @@ namespace Microsoft.OData.Json
             this.DrainBufferIfThresholdReached();
         }
 
-        [Obsolete("Microsoft.OData.Edm.Date will be removed in ODL 9 and replaced with System.DateOnly.", false)]
+        /// <inheritdoc/>
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="Date"/> is replaced by <see cref="DateOnly"/>.</remarks>
         public void WriteValue(Date value)
         {
             this.WriteSeparatorIfNecessary();
@@ -416,7 +417,8 @@ namespace Microsoft.OData.Json
             this.DrainBufferIfThresholdReached();
         }
 
-        [Obsolete("Microsoft.OData.Edm.TimeOfDay will be removed in ODL 9 and replaced with System.TimeOnly.", false)]
+        /// <inheritdoc/>
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="TimeOfDay"/> is replaced by <see cref="TimeOnly"/>.</remarks>
         public void WriteValue(TimeOfDay value)
         {
             this.WriteSeparatorIfNecessary();
@@ -1098,7 +1100,8 @@ namespace Microsoft.OData.Json
             await this.DrainBufferIfThresholdReachedAsync().ConfigureAwait(false);
         }
 
-        [Obsolete("Microsoft.OData.Edm.Date will be removed in ODL 9 and replaced with System.DateOnly.", false)]
+        /// <inheritdoc/>
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="Date"/> is replaced by <see cref="DateOnly"/>.</remarks>
         public async Task WriteValueAsync(Date value)
         {
             this.WriteSeparatorIfNecessary();
@@ -1106,7 +1109,8 @@ namespace Microsoft.OData.Json
             await this.DrainBufferIfThresholdReachedAsync().ConfigureAwait(false);
         }
 
-        [Obsolete("Microsoft.OData.Edm.TimeOfDay will be removed in ODL 9 and replaced with System.TimeOnly.", false)]
+        /// <inheritdoc/>
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="TimeOfDay"/> is replaced by <see cref="TimeOnly"/>.</remarks>
         public async Task WriteValueAsync(TimeOfDay value)
         {
             this.WriteSeparatorIfNecessary();

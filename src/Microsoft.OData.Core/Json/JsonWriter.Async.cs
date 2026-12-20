@@ -198,7 +198,7 @@ namespace Microsoft.OData.Json
         }
 
         /// <inheritdoc/>
-        [Obsolete("Microsoft.OData.Edm.TimeOfDay will be removed in ODL 9 and replaced with System.TimeOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="TimeOfDay"/> is replaced by <see cref="TimeOnly"/>.</remarks>
         public async Task WriteValueAsync(TimeOfDay value)
         {
             await this.WriteValueSeparatorAsync().ConfigureAwait(false);
@@ -206,7 +206,7 @@ namespace Microsoft.OData.Json
         }
 
         /// <inheritdoc/>
-        [Obsolete("Microsoft.OData.Edm.Date will be removed in ODL 9 and replaced with System.DateOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="Date"/> is replaced by <see cref="DateOnly"/>.</remarks>
         public async Task WriteValueAsync(Date value)
         {
             await this.WriteValueSeparatorAsync().ConfigureAwait(false);
