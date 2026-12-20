@@ -720,21 +720,12 @@ namespace Microsoft.OData.UriParser
                     ODataErrorStrings.MetadataBinder_CastOrIsOfExpressionWithWrongNumberOfOperands(args.Count));
             }
 
-            QueryNode queryNode = args[args.Count - 1];
+            ConstantNode typeArgument = args.Last() as ConstantNode;
 
-            string typeArgumentFullName = null;
             IEdmTypeReference returnType = null;
-            SingleResourceCastNode resourceCast = queryNode as SingleResourceCastNode;
-            ConstantNode constantNode = queryNode as ConstantNode;
-            if (resourceCast != null)
+            if (typeArgument != null)
             {
-                returnType = resourceCast.TypeReference;
-                typeArgumentFullName = returnType.FullName();
-            }
-            else if (constantNode != null)
-            {
-                typeArgumentFullName = constantNode.Value as string;
-                returnType = TryGetTypeReference(state.Model, typeArgumentFullName, state.Configuration.Resolver);
+                returnType = TryGetTypeReference(state.Model, typeArgument.Value as string, state.Configuration.Resolver);
             }
 
             if (returnType == null)
@@ -767,8 +758,7 @@ namespace Microsoft.OData.UriParser
             {
                 // throw if cast enum to not-string :
                 if ((args[0].GetEdmTypeReference() is IEdmEnumTypeReference)
-                    && !string.Equals(typeArgumentFullName, Microsoft.OData.Metadata.EdmConstants.EdmStringTypeName,
-                        state.Configuration.Resolver.EnableCaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    && !string.Equals(typeArgument.Value as string, Microsoft.OData.Metadata.EdmConstants.EdmStringTypeName, StringComparison.Ordinal))
                 {
                     throw new ODataException(ODataErrorStrings.CastBinder_EnumOnlyCastToOrFromString);
                 }
