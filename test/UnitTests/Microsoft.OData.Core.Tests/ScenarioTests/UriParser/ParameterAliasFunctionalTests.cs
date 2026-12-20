@@ -141,6 +141,16 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
         }
 
         [Fact]
+        public void ParsePath_AliasInBoundFunction_PropertyAsValueThrowsODataException()
+        {
+            var uri = new Uri("People(1)/Fully.Qualified.Namespace.HasDog(inOffice=false,name=@p1)?@p1=Name", UriKind.Relative);
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, uri);
+
+            var exception = Assert.Throws<ODataException>(() => parser.ParsePath());
+            Assert.Equal(SRResources.MetadataBinder_PropertyAccessWithoutParentParameter, exception.Message);
+        }
+
+        [Fact]
         public void ParsePath_ComplexAliasInBoundFunction()
         {
             string addressValue = "{\"@odata.type\":\"%23Fully.Qualified.Namespace.Address\",\"Street\":\"NE 24th St.\",\"City\":\"Redmond\"}";
