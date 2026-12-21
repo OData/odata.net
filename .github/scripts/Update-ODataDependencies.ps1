@@ -17,6 +17,13 @@ if ($Phase -ne "Update") {
     Set-Location -LiteralPath $root
     $gitAuth = @("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential")
     $prefix = "auto/update-odata-dependencies-$TargetBranch"
+    function Stop-MaintenanceRefresh {
+        param([string] $PullRequest, [string] $Reason)
+        $message = "$Reason`n`nPlease close maintenance PR #$PullRequest before rerunning; no replacement PR was created."
+        Write-Host $message
+        gh pr comment $PullRequest --repo $env:GITHUB_REPOSITORY --body $message
+        throw $message
+    }
     if ($Phase -eq "Inspect") {
         $target = git rev-parse HEAD
         "target-head=$target" >> $env:GITHUB_OUTPUT
@@ -27,9 +34,10 @@ if ($Phase -ne "Update") {
         if ($prs.Count -gt 1) { throw "Multiple maintenance PRs already exist for $TargetBranch. A reviewer must close the extra PRs before retrying." }
         if ($prs.Count -eq 1) {
             $pr = $prs[0]
-            git @gitAuth fetch origin "refs/heads/$($pr.head.ref)"
+            try { git @gitAuth fetch origin "refs/heads/$($pr.head.ref)" }
+            catch { Stop-MaintenanceRefresh $pr.number "Cannot fetch the existing maintenance PR branch. $($_.Exception.Message)" }
             $head = git rev-parse FETCH_HEAD
-            if ($head -cne $pr.head.sha) { throw "The maintenance PR changed during inspection. Retry, or ask a reviewer to close $($pr.html_url) before rerunning." }
+            if ($head -cne $pr.head.sha) { Stop-MaintenanceRefresh $pr.number "The maintenance PR changed during inspection." }
             "pull-request=$($pr.number)" >> $env:GITHUB_OUTPUT
             "branch=$($pr.head.ref)" >> $env:GITHUB_OUTPUT
             "head=$head" >> $env:GITHUB_OUTPUT
@@ -47,16 +55,15 @@ if ($Phase -ne "Update") {
     $identity = if ($env:VERSION_SUFFIX) { "OData-Maintenance-Update: $env:VERSION_SUFFIX" } else { "" }
     if ($identity) { $body += "`n`n<!-- $identity -->" }
     if ($env:EXISTING_PULL_REQUEST) {
-        $closeInstruction = "Ask a reviewer to close maintenance PR #$env:EXISTING_PULL_REQUEST before rerunning; no replacement PR was created."
-        if (!$files.Count) { throw "No maintenance changes remain on the target branch. $closeInstruction" }
+        if (!$files.Count) { Stop-MaintenanceRefresh $env:EXISTING_PULL_REQUEST "No maintenance changes remain on the target branch." }
         $pr = gh pr view $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --json state,headRefName,headRefOid,baseRefName,isCrossRepository,title,body | ConvertFrom-Json
-        if ($pr.state -ne "OPEN" -or $pr.isCrossRepository -or $pr.baseRefName -cne $TargetBranch -or $pr.headRefName -cne $env:EXISTING_BRANCH -or $pr.headRefOid -cne $env:EXISTING_HEAD -or (git rev-parse HEAD) -cne $env:BASELINE_REF) { throw "The maintenance PR or target baseline changed after validation. $closeInstruction" }
+        if ($pr.state -ne "OPEN" -or $pr.isCrossRepository -or $pr.baseRefName -cne $TargetBranch -or $pr.headRefName -cne $env:EXISTING_BRANCH -or $pr.headRefOid -cne $env:EXISTING_HEAD -or (git rev-parse HEAD) -cne $env:BASELINE_REF) { Stop-MaintenanceRefresh $env:EXISTING_PULL_REQUEST "The maintenance PR or target baseline changed after validation." }
         git add -- $files
         git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m $title -m $identity
         try {
             git @gitAuth push "--force-with-lease=refs/heads/$($env:EXISTING_BRANCH):$($env:EXISTING_HEAD)" origin "HEAD:refs/heads/$env:EXISTING_BRANCH"
         }
-        catch { throw "Cannot rebuild the existing maintenance PR branch. $closeInstruction $($_.Exception.Message)" }
+        catch { Stop-MaintenanceRefresh $env:EXISTING_PULL_REQUEST "Cannot rebuild the existing maintenance PR branch. $($_.Exception.Message)" }
         if ($pr.title -cne $title -or $pr.body.Replace("`r`n", "`n").TrimEnd() -cne $body.Replace("`r`n", "`n").TrimEnd()) {
             gh pr edit $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --title $title --body $body
         }
