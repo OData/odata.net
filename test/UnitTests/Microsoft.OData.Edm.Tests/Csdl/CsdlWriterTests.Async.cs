@@ -2990,9 +2990,12 @@ namespace Microsoft.OData.Edm.Tests.Csdl
             }
         }
 
-        [Fact]
-        public async Task TryWriteCsdlAsyncShouldWriteNestedExpressionsAsynchronously_Async()
+        [Theory]
+        [InlineData(EdmVocabularyAnnotationSerializationLocation.Inline)]
+        [InlineData(EdmVocabularyAnnotationSerializationLocation.OutOfLine)]
+        public async Task TryWriteCsdlAsyncShouldWriteNestedExpressionsAsynchronously_Async(EdmVocabularyAnnotationSerializationLocation location)
         {
+            // Arrange
             EdmModel model = new EdmModel();
             EdmFunction function = new EdmFunction("NS", "Function", EdmCoreModel.Instance.GetString(true));
             model.AddElement(function);
@@ -3000,16 +3003,59 @@ namespace Microsoft.OData.Edm.Tests.Csdl
             model.AddElement(term);
 
             // A collection of records with IsOf, Apply and Cast expressions, large enough to fill the writer's buffer many times.
+            string text = new string('x', 100);
             IEdmTypeReference stringType = EdmCoreModel.Instance.GetString(true);
-            IEdmExpression value = new EdmCastExpression(new EdmApplyExpression(function, new EdmIsOfExpression(new EdmStringConstant(new string('x', 100)), stringType)), stringType);
+            IEdmExpression value = new EdmCastExpression(new EdmApplyExpression(function, new EdmIsOfExpression(new EdmStringConstant(text), stringType)), stringType);
             IEdmExpression records = new EdmCollectionExpression(Enumerable.Range(0, 1000).Select(i => new EdmRecordExpression(new EdmPropertyConstructor("Property", value))));
-            model.SetVocabularyAnnotation(new EdmVocabularyAnnotation(function, term, records));
+            EdmVocabularyAnnotation annotation = new EdmVocabularyAnnotation(function, term, records);
+            annotation.SetSerializationLocation(model, location);
+            model.SetVocabularyAnnotation(annotation);
 
+            string record =
+                "<Record>" +
+                  "<PropertyValue Property=\"Property\">" +
+                    "<Cast Type=\"Edm.String\">" +
+                      "<Apply Function=\"NS.Function\">" +
+                        "<IsOf Type=\"Edm.String\">" +
+                          "<String>" + text + "</String>" +
+                        "</IsOf>" +
+                      "</Apply>" +
+                    "</Cast>" +
+                  "</PropertyValue>" +
+                "</Record>";
+            string annotationXml =
+                "<Annotation Term=\"NS.Term\">" +
+                  "<Collection>" + string.Concat(Enumerable.Repeat(record, 1000)) + "</Collection>" +
+                "</Annotation>";
+            bool isInline = location == EdmVocabularyAnnotationSerializationLocation.Inline;
+            string inline = isInline ? annotationXml : "";
+            string outOfLine = isInline ? "" : "<Annotations Target=\"NS.Function()\">" + annotationXml + "</Annotations>";
+
+            // Act & Assert for XML
             using (SynchronousWriteThrowingStream stream = new SynchronousWriteThrowingStream())
-            using (XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Async = true }))
             {
-                var (result, errors) = await CsdlWriter.TryWriteCsdlAsync(model, writer, CsdlTarget.OData);
-                Assert.True(result);
+                using (XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Async = true }))
+                {
+                    var (result, errors) = await CsdlWriter.TryWriteCsdlAsync(model, writer, CsdlTarget.OData);
+                    Assert.True(result);
+                }
+
+                stream.Seek(0, SeekOrigin.Begin);
+                Assert.Equal(
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+                    "<edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">" +
+                      "<edmx:DataServices>" +
+                        "<Schema Namespace=\"NS\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">" +
+                          "<Term Name=\"Term\" Type=\"Edm.Untyped\" />" +
+                          "<Function Name=\"Function\">" +
+                            "<ReturnType Type=\"Edm.String\" />" +
+                            inline +
+                          "</Function>" +
+                          outOfLine +
+                        "</Schema>" +
+                      "</edmx:DataServices>" +
+                    "</edmx:Edmx>",
+                    new StreamReader(stream).ReadToEnd());
             }
         }
 
