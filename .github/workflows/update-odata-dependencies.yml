@@ -89,7 +89,7 @@ jobs:
           }
           ./automation/.github/scripts/Update-ODataDependencies.ps1 -RepositoryPath target -VerifyRestoredPackages
       - name: Open or refresh maintenance PR
-        if: steps.update.outputs.changed == 'true' || steps.update.outputs.has-updates == 'true'
+        if: steps.update.outputs.changed == 'true' || steps.update.outputs.has-updates == 'true' || steps.existing.outputs.pull-request != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_BRANCH: ${{ matrix.branch }}
@@ -100,4 +100,5 @@ jobs:
           EXISTING_PULL_REQUEST: ${{ steps.existing.outputs.pull-request }}
           EXISTING_BRANCH: ${{ steps.existing.outputs.branch }}
           EXISTING_HEAD: ${{ steps.existing.outputs.head }}
+          BASELINE_REF: ${{ steps.existing.outputs.target-head }}
         run: ./automation/.github/scripts/Update-ODataDependencies.ps1 -Phase Publish -RepositoryPath target -TargetBranch $env:TARGET_BRANCH

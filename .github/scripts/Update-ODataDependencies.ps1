@@ -24,18 +24,16 @@ if ($Phase -ne "Update") {
         $prs = @($pages | ForEach-Object { $_ } | Where-Object {
             $_.head.repo.full_name -eq $env:GITHUB_REPOSITORY -and ($_.head.ref -ceq $prefix -or $_.head.ref.StartsWith("$prefix-", [StringComparison]::Ordinal))
         })
-        if ($prs.Count -gt 1) { throw "Multiple maintenance PRs already exist for $TargetBranch. Resolve them before retrying." }
+        if ($prs.Count -gt 1) { throw "Multiple maintenance PRs already exist for $TargetBranch. A reviewer must close the extra PRs before retrying." }
         if ($prs.Count -eq 1) {
             $pr = $prs[0]
             git @gitAuth fetch origin "refs/heads/$($pr.head.ref)"
             $head = git rev-parse FETCH_HEAD
-            if ($head -cne $pr.head.sha) { throw "The maintenance PR changed during inspection." }
-            & $PSCommandPath -RepositoryPath $root -BaselineRef $target -ValidateRef $head
-            git switch --detach $head
+            if ($head -cne $pr.head.sha) { throw "The maintenance PR changed during inspection. Retry, or ask a reviewer to close $($pr.html_url) before rerunning." }
             "pull-request=$($pr.number)" >> $env:GITHUB_OUTPUT
             "branch=$($pr.head.ref)" >> $env:GITHUB_OUTPUT
             "head=$head" >> $env:GITHUB_OUTPUT
-            Write-Host "Reusing maintenance PR $($pr.html_url)"
+            Write-Host "Rebuilding maintenance PR $($pr.html_url) from the target branch; existing PR changes will be discarded."
         }
         return
     }
@@ -49,14 +47,16 @@ if ($Phase -ne "Update") {
     $identity = if ($env:VERSION_SUFFIX) { "OData-Maintenance-Update: $env:VERSION_SUFFIX" } else { "" }
     if ($identity) { $body += "`n`n<!-- $identity -->" }
     if ($env:EXISTING_PULL_REQUEST) {
+        $closeInstruction = "Ask a reviewer to close maintenance PR #$env:EXISTING_PULL_REQUEST before rerunning; no replacement PR was created."
+        if (!$files.Count) { throw "No maintenance changes remain on the target branch. $closeInstruction" }
         $pr = gh pr view $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --json state,headRefName,headRefOid,baseRefName,isCrossRepository,title,body | ConvertFrom-Json
-        if ($pr.state -ne "OPEN" -or $pr.isCrossRepository -or $pr.baseRefName -cne $TargetBranch -or $pr.headRefName -cne $env:EXISTING_BRANCH -or $pr.headRefOid -cne $env:EXISTING_HEAD -or (git rev-parse HEAD) -cne $env:EXISTING_HEAD) { throw "The maintenance PR changed after validation." }
-        $recordedIdentity = @(git log -1 --format=%B | Where-Object { $_ -cmatch '^OData-Maintenance-Update: ' })
-        if ($files.Count -or ($identity -and ($recordedIdentity.Count -ne 1 -or $recordedIdentity[0] -cne $identity))) {
-            if ($files.Count) { git add -- $files }
-            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit --allow-empty -m $title -m $identity
+        if ($pr.state -ne "OPEN" -or $pr.isCrossRepository -or $pr.baseRefName -cne $TargetBranch -or $pr.headRefName -cne $env:EXISTING_BRANCH -or $pr.headRefOid -cne $env:EXISTING_HEAD -or (git rev-parse HEAD) -cne $env:BASELINE_REF) { throw "The maintenance PR or target baseline changed after validation. $closeInstruction" }
+        git add -- $files
+        git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m $title -m $identity
+        try {
             git @gitAuth push "--force-with-lease=refs/heads/$($env:EXISTING_BRANCH):$($env:EXISTING_HEAD)" origin "HEAD:refs/heads/$env:EXISTING_BRANCH"
         }
+        catch { throw "Cannot rebuild the existing maintenance PR branch. $closeInstruction $($_.Exception.Message)" }
         if ($pr.title -cne $title -or $pr.body.Replace("`r`n", "`n").TrimEnd() -cne $body.Replace("`r`n", "`n").TrimEnd()) {
             gh pr edit $env:EXISTING_PULL_REQUEST --repo $env:GITHUB_REPOSITORY --title $title --body $body
         }
