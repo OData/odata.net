@@ -2990,6 +2990,52 @@ namespace Microsoft.OData.Edm.Tests.Csdl
             }
         }
 
+        [Fact]
+        public async Task TryWriteCsdlAsyncShouldWriteNestedExpressionsAsynchronously_Async()
+        {
+            EdmModel model = new EdmModel();
+            EdmFunction function = new EdmFunction("NS", "Function", EdmCoreModel.Instance.GetString(true));
+            model.AddElement(function);
+            EdmTerm term = new EdmTerm("NS", "Term", EdmCoreModel.Instance.GetUntyped());
+            model.AddElement(term);
+
+            // A collection of records with IsOf, Apply and Cast expressions, large enough to fill the writer's buffer many times.
+            IEdmTypeReference stringType = EdmCoreModel.Instance.GetString(true);
+            IEdmExpression value = new EdmCastExpression(new EdmApplyExpression(function, new EdmIsOfExpression(new EdmStringConstant(new string('x', 100)), stringType)), stringType);
+            IEdmExpression records = new EdmCollectionExpression(Enumerable.Range(0, 1000).Select(i => new EdmRecordExpression(new EdmPropertyConstructor("Property", value))));
+            model.SetVocabularyAnnotation(new EdmVocabularyAnnotation(function, term, records));
+
+            using (SynchronousWriteThrowingStream stream = new SynchronousWriteThrowingStream())
+            using (XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Async = true }))
+            {
+                var (result, errors) = await CsdlWriter.TryWriteCsdlAsync(model, writer, CsdlTarget.OData);
+                Assert.True(result);
+            }
+        }
+
+        private sealed class SynchronousWriteThrowingStream : MemoryStream
+        {
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (count > 0)
+                {
+                    throw new InvalidOperationException("Synchronous operations are disallowed.");
+                }
+            }
+
+            public override Task WriteAsync(byte[] buffer, int offset, int count, System.Threading.CancellationToken cancellationToken)
+            {
+                base.Write(buffer, offset, count);
+                return Task.CompletedTask;
+            }
+
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, System.Threading.CancellationToken cancellationToken = default)
+            {
+                base.Write(buffer.ToArray(), 0, buffer.Length);
+                return default;
+            }
+        }
+
         internal static async Task WriteAndVerifyXmlAsync(IEdmModel model, string expected, CsdlTarget target = CsdlTarget.OData)
         {
             using (StringWriter sw = new StringWriter())
