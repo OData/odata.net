@@ -195,7 +195,7 @@ namespace Microsoft.OData.Edm.Csdl.Serialization
                 foreach (KeyValuePair<string, List<IEdmVocabularyAnnotation>> annotationsForTarget in element.OutOfLineAnnotations)
                 {
                     await this.schemaWriter.WriteAnnotationsElementHeaderAsync(annotationsForTarget).ConfigureAwait(false);
-                    VisitVocabularyAnnotations(annotationsForTarget.Value);
+                    await this.VisitVocabularyAnnotationsAsync(annotationsForTarget.Value).ConfigureAwait(false);
                     await this.schemaWriter.WriteEndElementAsync().ConfigureAwait(false);
                 }
 
@@ -836,7 +836,7 @@ namespace Microsoft.OData.Edm.Csdl.Serialization
         protected override async Task ProcessRecordExpressionAsync(IEdmRecordExpression expression)
         {
             await this.BeginElementAsync(expression, this.schemaWriter.WriteRecordExpressionElementHeaderAsync).ConfigureAwait(false);
-            this.VisitPropertyConstructors(expression.Properties);
+            await this.VisitPropertyConstructorsAsync(expression.Properties).ConfigureAwait(false);
             await this.EndElementAsync(expression).ConfigureAwait(false);
         }
 
@@ -984,7 +984,7 @@ namespace Microsoft.OData.Edm.Csdl.Serialization
         protected override async Task ProcessCollectionExpressionAsync(IEdmCollectionExpression expression)
         {
             await this.BeginElementAsync(expression, this.schemaWriter.WriteCollectionExpressionElementHeaderAsync).ConfigureAwait(false);
-            this.VisitExpressions(expression.Elements);
+            await this.VisitExpressionsAsync(expression.Elements).ConfigureAwait(false);
             await this.EndElementAsync(expression, this.schemaWriter.WriteCollectionExpressionElementEndAsync).ConfigureAwait(false);
         }
 
@@ -1030,13 +1030,13 @@ namespace Microsoft.OData.Edm.Csdl.Serialization
                     await VisitTypeReferenceAsync(expression.Type).ConfigureAwait(false);    
                 }
 
-                this.VisitExpression(expression.Operand);
+                await this.VisitExpressionAsync(expression.Operand).ConfigureAwait(false);
                 await this.EndElementAsync(expression).ConfigureAwait(false);
             }
             else
             {
                 await this.BeginElementAsync(expression, (IEdmIsOfExpression t) => this.schemaWriter.WriteIsOfExpressionElementHeaderAsync(t, inlineType)).ConfigureAwait(false);
-                this.VisitExpression(expression.Operand);
+                await this.VisitExpressionAsync(expression.Operand).ConfigureAwait(false);
                 await this.schemaWriter.WriteIsOfExpressionTypeAsync(expression, inlineType).ConfigureAwait(false);
                 await this.ProcessFacetsAsync(expression.Type, inlineType).ConfigureAwait(false);
                 await this.EndElementAsync(expression).ConfigureAwait(false);
@@ -1089,7 +1089,7 @@ namespace Microsoft.OData.Edm.Csdl.Serialization
         protected override async Task ProcessFunctionApplicationExpressionAsync(IEdmApplyExpression expression)
         {
             await this.BeginElementAsync(expression, this.schemaWriter.WriteFunctionApplicationElementHeaderAsync).ConfigureAwait(false);
-            this.VisitExpressions(expression.Arguments);
+            await this.VisitExpressionsAsync(expression.Arguments).ConfigureAwait(false);
             await this.EndElementAsync(expression, this.schemaWriter.WriteFunctionApplicationElementEndAsync).ConfigureAwait(false);
         }
 
@@ -1278,14 +1278,14 @@ namespace Microsoft.OData.Edm.Csdl.Serialization
                     await VisitTypeReferenceAsync(expression.Type).ConfigureAwait(false);
                 }
 
-                this.VisitExpression(expression.Operand);
+                await this.VisitExpressionAsync(expression.Operand).ConfigureAwait(false);
                 await this.EndElementAsync(expression).ConfigureAwait(false);
             }
             else
             {
                 await this.BeginElementAsync(expression, (IEdmCastExpression t) => this.schemaWriter.WriteCastExpressionElementHeaderAsync(t, inlineType)).ConfigureAwait(false);
 
-                this.VisitExpression(expression.Operand);
+                await this.VisitExpressionAsync(expression.Operand).ConfigureAwait(false);
 
                 await this.schemaWriter.WriteCastExpressionTypeAsync(expression, inlineType).ConfigureAwait(false);
                 await this.ProcessFacetsAsync(expression.Type, inlineType).ConfigureAwait(false);
