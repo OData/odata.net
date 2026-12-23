@@ -3625,6 +3625,49 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             Assert.Equal(values, collection.LiteralText.ToString());
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(32)]
+        [InlineData(1024)]
+        public void FilterWithBracedGuidCollectionPreservesTemplateValuesAndDuplicates(int count)
+        {
+            const string literal = "{1eab3456-1234-4abc-abcd-00000f000000}";
+            string values = "(" + string.Join(",", Enumerable.Repeat(literal, count)) + ")";
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People?$filter=MyGuid in " + values, UriKind.Relative));
+
+            var expression = Assert.IsType<InNode>(parser.ParseFilter().Expression);
+            var collection = Assert.IsType<CollectionConstantNode>(expression.Right);
+
+            Assert.Equal("MyGuid", Assert.IsType<SingleValuePropertyAccessNode>(expression.Left).Property.Name);
+            Assert.Equal(EdmPrimitiveTypeKind.Guid, collection.ItemType.PrimitiveKind());
+            Assert.Equal(values, collection.LiteralText.ToString());
+            Assert.Equal(count, collection.Items.Count);
+            foreach (var item in collection.Items)
+            {
+                var constant = Assert.IsType<ConstantNode>(item);
+                Assert.IsType<UriTemplateExpression>(constant.Value);
+                Assert.Equal(literal, constant.LiteralText);
+            }
+        }
+
+        [Theory]
+        [InlineData("({1eab3456-1234-4abc-abcd-00000f000000)")]
+        [InlineData("({1eab3456-1234-4abc-abcd-00000f000000},)")]
+        [InlineData("({1e-not-a-guid})")]
+        [InlineData("({1eab3456-1234-4abc-abcd-00000f000000},'not-a-guid')")]
+        public void FilterWithMalformedBracedGuidCollectionThrowsWithoutAffectingNextParse(string values)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People?$filter=MyGuid in " + values, UriKind.Relative));
+
+            Assert.Throws<ODataException>(() => parser.ParseFilter());
+
+            var validParser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People?$filter=MyGuid in (1eab3456-1234-4abc-abcd-00000f000000)", UriKind.Relative));
+            var expression = Assert.IsType<InNode>(validParser.ParseFilter().Expression);
+            var collection = Assert.IsType<CollectionConstantNode>(expression.Right);
+            Assert.Equal(Guid.Parse("1eab3456-1234-4abc-abcd-00000f000000"), Assert.IsType<ConstantNode>(Assert.Single(collection.Items)).Value);
+        }
+
         [Fact]
         public void FilterWithInOperationWithGuidCollection()
         {
