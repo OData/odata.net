@@ -351,7 +351,7 @@ namespace Microsoft.OData.Json
         /// Write a Date value
         /// </summary>
         /// <param name="value">Date value to be written.</param>
-        [Obsolete("Microsoft.OData.Edm.TimeOfDay will be removed in ODL 9 and replaced with System.TimeOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="TimeOfDay"/> is replaced by <see cref="TimeOnly"/>.</remarks>
         public void WriteValue(TimeOfDay value)
         {
             this.WriteValueSeparator();
@@ -362,7 +362,7 @@ namespace Microsoft.OData.Json
         /// Write a Date value
         /// </summary>
         /// <param name="value">Date value to be written.</param>
-        [Obsolete("Microsoft.OData.Edm.Date will be removed in ODL 9 and replaced with System.DateOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="Date"/> is replaced by <see cref="DateOnly"/>.</remarks>
         public void WriteValue(Date value)
         {
             this.WriteValueSeparator();

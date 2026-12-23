@@ -12,7 +12,7 @@ namespace Microsoft.OData.Edm
     /// <summary>
     /// Date type for Edm.Date
     /// </summary>
-    [Obsolete("Microsoft.OData.Edm.Date will be removed in ODL 9 and replaced with System.DateOnly.", false)]
+    /// <remarks>Deprecated. Planned for replacement by <see cref="DateOnly"/> in ODL 9. This type remains supported in ODL 8.</remarks>
     public struct Date : IComparable, IComparable<Date>, IEquatable<Date>
     {
         /// <summary>

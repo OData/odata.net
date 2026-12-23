@@ -2880,8 +2880,7 @@ namespace Microsoft.OData.Edm
         /// </summary>
         /// <param name="navigationSource">The navigation source.</param>
         /// <returns>The entity type of the navigation source.</returns>
-        /// <remarks>This extension method is obsolete and will be dropped in the 9.x release. Use <see cref"IEdmNavigationSource.EntityType"> property.</remarks>
-        [Obsolete("This will be dropped in the 9.x release. Use IEdmNavigationSource.EntityType property.")]
+        /// <remarks>Deprecated. Planned for removal in ODL 9. Use the <see cref="IEdmNavigationSource.EntityType"/> property instead.</remarks>
         public static IEdmEntityType EntityType(this IEdmNavigationSource navigationSource)
         {
             return navigationSource?.Type.AsElementType() as IEdmEntityType;

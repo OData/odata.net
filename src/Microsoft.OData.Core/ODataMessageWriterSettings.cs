@@ -167,8 +167,8 @@ namespace Microsoft.OData
         /// <summary>Gets or sets a callback function use to wrap the response from server.</summary>
         /// <returns>The callback function used to wrap the response from server.</returns>
         /// <remarks>If it has a value and we are writing a JSON response, then we will wrap the entirety of the response in
-        /// the provided function name and parenthesis for JSONP. Otherwise this value is ignored.</remarks>
-        [Obsolete("This will be dropped in the 9.x release.")]
+        /// the provided function name and parenthesis for JSONP. Otherwise this value is ignored.
+        /// Deprecated. Planned for removal in ODL 9.</remarks>
         public string JsonPCallback { get; set; }
 
         /// <summary>

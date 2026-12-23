@@ -21,13 +21,13 @@ namespace Microsoft.OData.Json
         /// <summary>
         /// Start the padding function scope.
         /// </summary>
-        [Obsolete("This will be dropped in the 9.x release.")]
+        /// <remarks>Deprecated. JSONP support is planned for removal in ODL 9.</remarks>
         void StartPaddingFunctionScope();
 
         /// <summary>
         /// End the padding function scope.
         /// </summary>
-        [Obsolete("This will be dropped in the 9.x release.")]
+        /// <remarks>Deprecated. JSONP support is planned for removal in ODL 9.</remarks>
         void EndPaddingFunctionScope();
 
         /// <summary>
@@ -60,7 +60,7 @@ namespace Microsoft.OData.Json
         /// Writes a function name for JSON padding.
         /// </summary>
         /// <param name="functionName">Name of the padding function to write.</param>
-        [Obsolete("This will be dropped in the 9.x release.")]
+        /// <remarks>Deprecated. JSONP support is planned for removal in ODL 9.</remarks>
         void WritePaddingFunctionName(string functionName);
 
         /// <summary>
@@ -151,14 +151,14 @@ namespace Microsoft.OData.Json
         /// Write a Date value
         /// </summary>
         /// <param name="value">Date value to be written.</param>
-        [Obsolete("Microsoft.OData.Edm.Date will be removed in ODL 9 and replaced with System.DateOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="Date"/> is replaced by <see cref="DateOnly"/>.</remarks>
         void WriteValue(Date value);
 
         /// <summary>
         /// Write a TimeOfDay value
         /// </summary>
         /// <param name="value">TimeOfDay value to be written.</param>
-        [Obsolete("Microsoft.OData.Edm.TimeOfDay will be removed in ODL 9 and replaced with System.TimeOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="TimeOfDay"/> is replaced by <see cref="TimeOnly"/>.</remarks>
         void WriteValue(TimeOfDay value);
 
         /// <summary>
@@ -209,14 +209,14 @@ namespace Microsoft.OData.Json
         /// Asynchronously starts the padding function scope.
         /// </summary>
         /// <returns>A task that represents the asynchronous operation.</returns>
-        [Obsolete("This will be dropped in the 9.x release.")]
+        /// <remarks>Deprecated. JSONP support is planned for removal in ODL 9.</remarks>
         Task StartPaddingFunctionScopeAsync();
 
         /// <summary>
         /// Asynchronously ends the padding function scope.
         /// </summary>
         /// <returns>A task that represents the asynchronous operation.</returns>
-        [Obsolete("This will be dropped in the 9.x release.")]
+        /// <remarks>Deprecated. JSONP support is planned for removal in ODL 9.</remarks>
         Task EndPaddingFunctionScopeAsync();
 
         /// <summary>
@@ -255,7 +255,7 @@ namespace Microsoft.OData.Json
         /// </summary>
         /// <param name="functionName">Name of the padding function to write.</param>
         /// <returns>A task that represents the asynchronous write operation.</returns>
-        [Obsolete("This will be dropped in the 9.x release.")]
+        /// <remarks>Deprecated. JSONP support is planned for removal in ODL 9.</remarks>
         Task WritePaddingFunctionNameAsync(string functionName);
 
         /// <summary>
@@ -361,7 +361,7 @@ namespace Microsoft.OData.Json
         /// </summary>
         /// <param name="value">Date value to be written.</param>
         /// <returns>A task that represents the asynchronous write operation.</returns>
-        [Obsolete("Microsoft.OData.Edm.Date will be removed in ODL 9 and replaced with System.DateOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="Date"/> is replaced by <see cref="DateOnly"/>.</remarks>
         Task WriteValueAsync(Date value);
 
         /// <summary>
@@ -369,7 +369,7 @@ namespace Microsoft.OData.Json
         /// </summary>
         /// <param name="value">TimeOfDay value to be written.</param>
         /// <returns>A task that represents the asynchronous write operation.</returns>
-        [Obsolete("Microsoft.OData.Edm.TimeOfDay will be removed in ODL 9 and replaced with System.TimeOnly.", false)]
+        /// <remarks>Deprecated. Planned for removal in ODL 9 when <see cref="TimeOfDay"/> is replaced by <see cref="TimeOnly"/>.</remarks>
         Task WriteValueAsync(TimeOfDay value);
 
         /// <summary>
