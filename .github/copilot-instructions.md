@@ -261,6 +261,36 @@ for every combination.
 - Compatibility with previously valid inputs, unchanged defaults, wire output, and alternate public
   entry points. Include relevant denial-of-service and performance/allocation regression coverage.
 
+## Library version bumps and API baselines
+
+- For a PR that bumps this repository's own library version, inspect every released project's
+  `PublicAPI/` baselines for all target frameworks, not only API files changed in the PR.
+  `PublicAPI.Unshipped.txt` must be empty of pending API entries after every version bump,
+  including preview/RC bumps and the final release.
+- If an Unshipped file contains pending entries, move them into the matching
+  `PublicAPI.Shipped.txt` as the shipped baseline for the new release version. Preserve the existing
+  analyzer-compatible format, required directives, and previously shipped APIs. Do not delete
+  pending entries merely to empty the file or move entries between projects/frameworks.
+- **Same-major releases**: when shipping pending APIs, the target minor version must be higher
+  than the last stable release on that release line, with build/patch `0`; for example,
+  `8.5.3` becomes `8.6.0`. A patch-only release must not ship new APIs.
+- **Major releases**: an explicitly approved major-version increase satisfies the new-API version
+  requirement; the minor version may reset to `0` (for example, `8.5.3` becomes `9.0.0`).
+  Do not demand an additional minor increase or suggest a major release without approval.
+- **Preview/RC releases**: for a release introducing APIs, compare the selected numeric version
+  with the previous stable release, not merely the previous commit or preview. Once a valid
+  minor/major target is selected,
+  `8.6.0-preview.1` can become `8.6.0-preview.2`, `8.6.0-rc.1`, then `8.6.0` without another
+  minor increase. Move any newly pending API entries to Shipped on each bump; keep build/patch `0`.
+  If the release baseline or target cannot be established, ask for clarification rather than guess.
+- In `tools/CustomMSBuild/Versioning.props`, check `VersionMajor`, `VersionMinor`,
+  `VersionBuildNumber`, and `VersionRelease` against the approved target. The build/patch reset
+  concerns `VersionBuildNumber`, not the date-based `VersionRevision` or preview sequence.
+  Check that the resulting package version and shipped API baseline describe the same release.
+- If there are no pending APIs, this rule does not require a minor bump. Dependency-only updates
+  do not trigger this repository's API-shipping step. Moving entries to Shipped does not authorize
+  breaking changes; follow the compatibility requirements and approved release plan.
+
 ## Pull request expectations
 
 - The PR should reference the issue it fixes (`Fixes #xxx`) and check the boxes in
