@@ -9,6 +9,7 @@ namespace Microsoft.OData.UriParser
     #region Namespaces
 
     using System;
+    using System.Buffers;
     using System.Collections.Generic;
     using System.Diagnostics;
     using System.Globalization;
@@ -67,6 +68,8 @@ namespace Microsoft.OData.UriParser
 
         /// <summary>The Edm model associated with this lexer, used when resolving custom URI literal prefixes.</summary>
         private readonly IEdmModel model;
+
+        private static readonly SearchValues<char> LiteralDelimiters = SearchValues.Create(",)]} ");
 
         /// <summary>
         /// For an identifier, EMD supports chars that match the regex  [\p{Ll}\p{Lu}\p{Lt}\p{Lo}\p{Lm}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}\p{Cf}]
@@ -1147,26 +1150,18 @@ namespace Microsoft.OData.UriParser
         }
 
         /// <summary>
-        /// Parses a literal by checking for delimiting characters '\0', ',', ')', ']' and ' '.
-        /// ']' is included so that the literal scanner stops at the end of a bracketed collection
-        /// (e.g. the last item of an 'X in [...]' expression).
+        /// Scans a literal up to a comma, closing delimiter (')', ']', '}'), space, or end of input.
         /// </summary>
         /// <param name="tokenPos">Index from which the substring starts</param>
-        /// <returns>Substring from this.text that has parsed the literal and ends in one of above delimiting characters</returns>
+        /// <returns>The literal without its delimiter.</returns>
         private ReadOnlySpan<char> ParseLiteral(int tokenPos)
         {
-            do
-            {
-                this.NextChar();
-            }
-            while (this.ch.HasValue && this.ch != ',' && this.ch != ')' && this.ch != ']' && this.ch != ' ');
-
-            if (this.ch == null)
-            {
-                this.NextChar();
-            }
-
-            return this.Text.Slice(tokenPos, this.textPos - tokenPos).Span;
+            ReadOnlySpan<char> text = this.Text.Span;
+            int searchStart = this.textPos + 1;
+            int offset = text.Slice(searchStart).IndexOfAny(LiteralDelimiters);
+            int end = offset < 0 ? text.Length : searchStart + offset;
+            this.SetTextPos(end);
+            return text.Slice(tokenPos, end - tokenPos);
         }
 
         /// <summary>

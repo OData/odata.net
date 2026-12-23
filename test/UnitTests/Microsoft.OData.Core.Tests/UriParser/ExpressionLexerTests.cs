@@ -1448,6 +1448,17 @@ namespace Microsoft.OData.Tests.UriParser
                 new ExpressionToken() { Kind = ExpressionTokenKind.GuidLiteral, Text = "ABCDEF12-ABCD-ABCD-ABCD-ABCDEFABCDEF".AsMemory() });
         }
 
+        [Theory]
+        [InlineData("1eab3456-1234-4abc-abcd-00000f000000")]
+        [InlineData("c2081e58-21a5-4a15-b0bd-fff03ebadd30")]
+        public void ParseGuidLiteralFollowedByCloseBrace(string guid)
+        {
+            ValidateTokenSequence(this.model, "{" + guid + "}",
+                OpenBraceToken,
+                new ExpressionToken() { Kind = ExpressionTokenKind.GuidLiteral, Text = guid.AsMemory() },
+                CloseBraceToken);
+        }
+
         // Regression: a GUID literal followed by ']' must still be recognized as a GUID,
         // not have the closing bracket folded into the literal. Previously ParseLiteral only
         // stopped at ',', ')', and ' ', so the GUID-detection path failed for any GUID that
