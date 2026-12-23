@@ -4,6 +4,7 @@
 // </copyright>
 //---------------------------------------------------------------------
 
+using Microsoft.OData.Edm;
 using Microsoft.OData.UriParser;
 using Xunit;
 
@@ -64,6 +65,44 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
             SegmentArgumentParser key;
             var result = SegmentArgumentParser.TryParseKeysFromUri("ID={K0}", out key, false);
             Assert.False(result);
+        }
+
+        [Theory]
+        [InlineData("@")]
+        [InlineData("@id")]
+        [InlineData("@@id")]
+        [InlineData("@id with spaces")]
+        [InlineData("@id/child")]
+        public void KeyAsSegmentConvertsAtSignToStringInsteadOfAlias(string text)
+        {
+            var type = new EdmEntityType("Tests", "User");
+            type.AddKeys(type.AddStructuralProperty("ID", EdmPrimitiveTypeKind.String, false));
+            var parser = SegmentArgumentParser.FromSegment(text, false);
+
+            Assert.True(parser.TryConvertValues(type, out var keys, new ODataUriResolver()));
+
+            var key = Assert.Single(keys);
+            Assert.Equal("ID", key.Key);
+            Assert.Equal(text, Assert.IsType<string>(key.Value));
+        }
+
+        [Theory]
+        [InlineData("@id")]
+        [InlineData("ID=@id")]
+        public void ParenthesizedKeyStillCreatesTypedParameterAlias(string text)
+        {
+            var type = new EdmEntityType("Tests", "User");
+            var property = type.AddStructuralProperty("ID", EdmPrimitiveTypeKind.String, false);
+            type.AddKeys(property);
+            Assert.True(SegmentArgumentParser.TryParseKeysFromUri(text, out var parser, false));
+
+            Assert.True(parser.TryConvertValues(type, out var keys, new ODataUriResolver()));
+
+            var key = Assert.Single(keys);
+            Assert.Equal("ID", key.Key);
+            var alias = Assert.IsType<FunctionParameterAliasToken>(key.Value);
+            Assert.Equal("@id", alias.Alias);
+            Assert.Same(property.Type, alias.ExpectedParameterType);
         }
     }
 }
