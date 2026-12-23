@@ -284,6 +284,118 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             parser.ParsePath().LastSegment.ShouldBeSimpleKeySegment("@id");
         }
 
+        [Theory]
+        [InlineData("@", "@")]
+        [InlineData("@@id", "@@id")]
+        [InlineData("%40id%20with%20spaces", "@id with spaces")]
+        [InlineData("%40id%27quote", "@id'quote")]
+        [InlineData("%40id%2Fchild", "@id/child")]
+        [InlineData("%2540id", "%40id")]
+        public void KeyAsSegmentPreservesEscapedAndNonAliasStringValues(string segment, string expected)
+        {
+            var root = new Uri("http://host/service/");
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, root, new Uri(root, "Users/" + segment)) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+
+            parser.ParsePath().LastSegment.ShouldBeSimpleKeySegment(expected);
+            parser.ParsePath().LastSegment.ShouldBeSimpleKeySegment(expected);
+        }
+
+        [Theory]
+        [InlineData("People/@id")]
+        [InlineData("People/@id?@id=1")]
+        public void KeyAsSegmentRejectsAliasTextForNumericKeys(string relativeUri)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri(relativeUri, UriKind.Relative)) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+
+            Assert.Throws<ODataException>(() => parser.ParsePath());
+
+            var validParser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People/1", UriKind.Relative)) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+            validParser.ParsePath().LastSegment.ShouldBeSimpleKeySegment(1);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(4096)]
+        public void KeyAsSegmentPreservesLongAtSignStringKeys(int length)
+        {
+            string key = "@" + new string('a', length);
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("Users/" + key, UriKind.Relative)) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+
+            parser.ParsePath().LastSegment.ShouldBeSimpleKeySegment(key);
+        }
+
+        [Fact]
+        public void KeyAsSegmentDoesNotCreateAnEmptyKeyForTrailingSlash()
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("Users/", UriKind.Relative)) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+
+            var segment = Assert.IsType<EntitySetSegment>(Assert.Single(parser.ParsePath()));
+
+            Assert.Equal("Users", segment.EntitySet.Name);
+        }
+
+        [Fact]
+        public void KeyAsSegmentKeepsNavigationKeysSeparateFromQueryAliases()
+        {
+            var model = new EdmModel();
+            var user = new EdmEntityType("Tests", "User");
+            user.AddKeys(user.AddStructuralProperty("ID", EdmPrimitiveTypeKind.String, false));
+            var derived = new EdmEntityType("Tests", "VipUser", user);
+            var children = user.AddUnidirectionalNavigation(new EdmNavigationPropertyInfo { Name = "Children", Target = user, TargetMultiplicity = EdmMultiplicity.Many });
+            var container = new EdmEntityContainer("Tests", "Container");
+            var users = container.AddEntitySet("Users", user);
+            users.AddNavigationTarget(children, users);
+            model.AddElement(user);
+            model.AddElement(derived);
+            model.AddElement(container);
+            var root = new Uri("http://host/service/");
+            var request = new Uri(root, "Users/@id/Tests.VipUser/Children/@child?$filter=ID eq @id&@id='other'&$select=ID");
+            var parser = new ODataUriParser(model, root, request) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+
+            ODataUri parsed = parser.ParseUri();
+
+            Assert.Equal(new[] { "@id", "@child" }, parsed.Path.OfType<KeySegment>().Select(segment => Assert.IsType<string>(Assert.Single(segment.Keys).Value)));
+            Assert.Same(derived, Assert.Single(parsed.Path.OfType<TypeSegment>()).EdmType);
+            var filter = Assert.IsType<BinaryOperatorNode>(parsed.Filter.Expression);
+            Assert.Equal("@id", Assert.IsType<ParameterAliasNode>(filter.Right).Alias);
+            Assert.Equal("other", Assert.IsType<ConstantNode>(parser.ParameterAliasNodes["@id"]).Value);
+            Assert.Equal("ID", Assert.IsType<PathSelectItem>(Assert.Single(parsed.SelectAndExpand.SelectedItems)).SelectedPath.LastSegment.Identifier);
+            var reparsed = new ODataUriParser(model, root, parsed.BuildUri(ODataUrlKeyDelimiter.Slash)) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+            Assert.Equal(new[] { "@id", "@child" }, reparsed.ParsePath().OfType<KeySegment>().Select(segment => Assert.IsType<string>(Assert.Single(segment.Keys).Value)));
+        }
+
+        [Theory]
+        [InlineData("Users(@id)", false)]
+        [InlineData("Users(ID=@id)", false)]
+        [InlineData("Users(@id)", true)]
+        [InlineData("Users(ID=@id)", true)]
+        public void ParenthesizedKeyAliasIsPreservedWhenParsingTheFullUri(string path, bool select)
+        {
+            var model = new EdmModel();
+            var user = new EdmEntityType("Tests", "User");
+            var property = user.AddStructuralProperty("ID", EdmPrimitiveTypeKind.String, false);
+            user.AddKeys(property);
+            var container = new EdmEntityContainer("Tests", "Container");
+            container.AddEntitySet("Users", user);
+            model.AddElement(user);
+            model.AddElement(container);
+            var root = new Uri("http://host/service/");
+            string options = select ? "&$select=ID" : "";
+            var parser = new ODataUriParser(model, root, new Uri(root, path + "?@id='other'" + options)) { UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash };
+
+            var parsed = parser.ParseUri();
+
+            var key = Assert.Single(Assert.IsType<KeySegment>(parsed.Path.LastSegment).Keys);
+            Assert.Equal("ID", key.Key);
+            var alias = Assert.IsType<FunctionParameterAliasToken>(key.Value);
+            Assert.Equal("@id", alias.Alias);
+            Assert.Same(property.Type, alias.ExpectedParameterType);
+            if (select)
+            {
+                Assert.Equal("ID", Assert.IsType<PathSelectItem>(Assert.Single(parsed.SelectAndExpand.SelectedItems)).SelectedPath.LastSegment.Identifier);
+            }
+        }
+
         [Fact]
         public void UseMultipleEscapeSequencesWithCountInKeyAsSegment()
         {
