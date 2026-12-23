@@ -270,6 +270,20 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             path.LastSegment.ShouldBeSimpleKeySegment("Fully.Qualified.Namespace.User");
         }
 
+        [Theory]
+        [InlineData("Users/@id")]
+        [InlineData("Users/%40id")]
+        [InlineData("Users/@id?@id='other'")]
+        public void KeyAsSegmentTreatsLeadingAtSignAsLiteral(string relativeUri)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri(relativeUri, UriKind.Relative))
+            {
+                UrlKeyDelimiter = ODataUrlKeyDelimiter.Slash
+            };
+
+            parser.ParsePath().LastSegment.ShouldBeSimpleKeySegment("@id");
+        }
+
         [Fact]
         public void UseMultipleEscapeSequencesWithCountInKeyAsSegment()
         {

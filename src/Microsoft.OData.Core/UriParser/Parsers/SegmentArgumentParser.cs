@@ -249,7 +249,7 @@ namespace Microsoft.OData.UriParser
                 return false;
             }
 
-            if (!String.IsNullOrEmpty(valueText) && valueText[0] == '@')
+            if (!this.keysAsSegment && !String.IsNullOrEmpty(valueText) && valueText[0] == '@')
             {
                 FunctionParameterAliasToken alias = new FunctionParameterAliasToken(valueText);
                 alias.ExpectedParameterType = typeReference;
