@@ -30,6 +30,11 @@ namespace Microsoft.OData.UriParser
 
             if (literalToken.Value is UriTemplateExpression templateExpr)
             {
+                if (bindingState?.Configuration.EnableUriTemplateParsing != true)
+                {
+                    throw new ODataException(Error.Format(SRResources.FunctionCallBinder_NoUriTemplateParsingEnabled, literalToken.OriginalText));
+                }
+
                 return CreateConstantNode(literalToken.Value, literalToken.OriginalText ?? templateExpr.LiteralText, templateExpr.ExpectedType);
             }
 

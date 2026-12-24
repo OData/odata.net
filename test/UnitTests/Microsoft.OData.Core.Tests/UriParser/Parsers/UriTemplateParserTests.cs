@@ -325,6 +325,51 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
         }
         #endregion
 
+        [Theory]
+        [InlineData("$filter=MyDate ge {{today}}", "{{today}}")]
+        [InlineData("$filter=Name eq {name}", "{name}")]
+        [InlineData("$filter=contains(Name,{name})", "{name}")]
+        [InlineData("$filter=MyDate ge @d&@d={date}", "{date}")]
+        [InlineData("$orderby={sort}", "{sort}")]
+        [InlineData("$filter=MyGuid in (1eab3456-1234-4abc-abcd-00000f000000,{bad})", "{bad}")]
+        [InlineData("$filter=Name in ({1eab3456-1234-4abc-abcd-00000f000000})", "{1eab3456-1234-4abc-abcd-00000f000000}")]
+        [InlineData("$filter=MyGuid eq {1eab3456-1234-4abc-abcd-00000f000000}", "{1eab3456-1234-4abc-abcd-00000f000000}")]
+        [InlineData("$expand=MyDog($filter=Color eq {color})", "{color}")]
+        public void QueryTemplatesRequireTemplateParsing(string query, string template)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People?" + query, UriKind.Relative));
+
+            Action parse = () => parser.ParseUri();
+            parse.Throws<ODataException>(Error.Format(SRResources.FunctionCallBinder_NoUriTemplateParsingEnabled, template));
+        }
+
+        [Theory]
+        [InlineData("{id}")]
+        [InlineData("{1eab3456-1234-4abc-abcd-00000f000000}")]
+        public void EnabledQueryTemplateRemainsATemplate(string template)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri($"People?$filter=MyGuid in ({template})", UriKind.Relative))
+            {
+                EnableUriTemplateParsing = true
+            };
+
+            var expression = Assert.IsType<InNode>(parser.ParseFilter().Expression);
+            var collection = Assert.IsType<CollectionConstantNode>(expression.Right);
+            var item = Assert.IsType<ConstantNode>(Assert.Single(collection.Items));
+            Assert.IsType<UriTemplateExpression>(item.Value);
+            Assert.Equal(template, item.LiteralText);
+        }
+
+        [Fact]
+        public void QuotedBracesRemainStringDataWhenTemplatesAreDisabled()
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People?$filter=Name in ('{name}')", UriKind.Relative));
+
+            var expression = Assert.IsType<InNode>(parser.ParseFilter().Expression);
+            var collection = Assert.IsType<CollectionConstantNode>(expression.Right);
+            Assert.Equal("{name}", Assert.IsType<ConstantNode>(Assert.Single(collection.Items)).Value);
+        }
+
         #region Validation tests
         [Theory]
         //[InlineData("{}")] // empty curly brace is not allowed because it will be treated as an empty template expression which is invalid. 

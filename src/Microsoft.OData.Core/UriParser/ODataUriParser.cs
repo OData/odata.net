@@ -184,7 +184,7 @@ namespace Microsoft.OData.UriParser
         }
 
         /// <summary>
-        /// Whether Uri template parsing is enabled. Uri template for keys and function parameters are supported.
+        /// Whether URI template parsing is enabled for keys, function parameters and query expressions.
         /// See <see cref="UriTemplateExpression"/> class for detail.
         /// </summary>
         public bool EnableUriTemplateParsing

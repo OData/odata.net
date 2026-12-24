@@ -22,19 +22,19 @@ namespace Microsoft.OData.UriParser
         private readonly Func<QueryToken, QueryNode> bindMethod;
 
         /// <summary>
-        /// Resolver for parsing
+        /// Parser configuration for binding the operands.
         /// </summary>
-        private readonly ODataUriResolver resolver;
+        private readonly ODataUriParserConfiguration configuration;
 
         /// <summary>
         /// Constructs a InBinder with the given method to be used binding the parent token if needed.
         /// </summary>
         /// <param name="bindMethod">Method to use for binding the parent token, if needed.</param>
-        /// <param name="resolver">Resolver for parsing.</param>
-        internal InBinder(Func<QueryToken, QueryNode> bindMethod, ODataUriResolver resolver)
+        /// <param name="configuration">Parser configuration.</param>
+        internal InBinder(Func<QueryToken, QueryNode> bindMethod, ODataUriParserConfiguration configuration)
         {
             this.bindMethod = bindMethod;
-            this.resolver = resolver;
+            this.configuration = configuration;
         }
 
         /// <summary>
@@ -66,7 +66,7 @@ namespace Microsoft.OData.UriParser
                 left = MetadataBindingUtils.ConvertToTypeIfNeeded(left, right.ItemType);
             }
 
-            MetadataBindingUtils.VerifyCollectionNode(right, this.resolver.EnableCaseInsensitive);
+            MetadataBindingUtils.VerifyCollectionNode(right, this.configuration.Resolver.EnableCaseInsensitive);
 
             return new InNode(left, right);
         }
@@ -92,7 +92,6 @@ namespace Microsoft.OData.UriParser
         /// </summary>
         /// <param name="queryToken">The query token</param>
         /// <param name="expectedType">The expected type that this collection holds</param>
-        /// <param name="model">The Edm model</param>
         /// <returns>The corresponding CollectionNode</returns>
         private CollectionNode GetCollectionOperandFromToken(QueryToken queryToken, IEdmCollectionTypeReference expectedType)
         {
@@ -102,6 +101,21 @@ namespace Microsoft.OData.UriParser
             if (queryToken is CollectionLiteralToken collectionToken)
             {
                 collectionToken.ExpectedCollectionType = expectedType;
+
+                // OData 8 accepted braced GUIDs in Guid-valued 'in' lists. They are data, not
+                // placeholders, but the syntax parser cannot distinguish them without the item type.
+                if (!this.configuration.EnableUriTemplateParsing && expectedType.ElementType().IsGuid() &&
+                    collectionToken.OriginalText.Span.Contains('{'))
+                {
+                    for (int i = 0; i < collectionToken.Items.Count; i++)
+                    {
+                        if (collectionToken.Items[i] is LiteralToken { Value: UriTemplateExpression } literal &&
+                            Guid.TryParseExact(literal.OriginalText, "B", out Guid guid))
+                        {
+                            collectionToken.Items[i] = new LiteralToken(guid, literal.OriginalText);
+                        }
+                    }
+                }
             }
 
             var node = this.bindMethod(queryToken);
