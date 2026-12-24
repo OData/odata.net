@@ -114,6 +114,7 @@ namespace Microsoft.OData.UriParser
             this.MaximumExpansionDepth = DefaultMaximumExpansionDepth;
             this.MaximumExpansionCount = int.MaxValue;
             this.EnableParsingKeyAsSegment = true;
+            this.AllowUnencodedSlashesInPathLiterals = true;
         }
 
         internal ODataUriParserSettings Clone()
@@ -129,7 +130,8 @@ namespace Microsoft.OData.UriParser
                 MaximumSelectExpandDepth = this.MaximumSelectExpandDepth,
                 MaximumExpansionDepth = this.MaximumExpansionDepth,
                 MaximumExpansionCount = this.MaximumExpansionCount,
-                EnableParsingKeyAsSegment = this.EnableParsingKeyAsSegment
+                EnableParsingKeyAsSegment = this.EnableParsingKeyAsSegment,
+                AllowUnencodedSlashesInPathLiterals = this.AllowUnencodedSlashesInPathLiterals
             };
         }
 
@@ -213,6 +215,16 @@ namespace Microsoft.OData.UriParser
         /// True if url parser support parsing path with key as segment, otherwise false. The default is true.
         /// </summary>
         public bool EnableParsingKeyAsSegment { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether unencoded forward slashes inside quoted path literals are treated as data.
+        /// </summary>
+        /// <remarks>
+        /// The default is true for compatibility. Set to false to treat every unencoded forward slash
+        /// as a path segment separator, as required by the OData URL conventions.
+        /// Percent-encoded slashes remain data in either mode. This setting does not affect query options.
+        /// </remarks>
+        public bool AllowUnencodedSlashesInPathLiterals { get; set; }
 
         /// <summary>
         /// Gets or Sets the maximum recursive depth for a select and expand clause, which limits the maximum depth of the tree that can be parsed by the
