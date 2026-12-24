@@ -218,6 +218,7 @@ namespace Microsoft.OData.Tests
             {
                 parser.MaximumExpansionCount = 1;
                 parser.MaximumSelectExpandDepth = 25;
+                parser.AllowUnencodedSlashesInPathLiterals = false;
             });
             Assert.True(services.Count == 11);
 
@@ -233,6 +234,7 @@ namespace Microsoft.OData.Tests
             Assert.NotNull(parserSettings);
             Assert.Equal(1, parserSettings.MaximumExpansionCount);
             Assert.Equal(25, parserSettings.MaximumSelectExpandDepth);
+            Assert.False(parserSettings.AllowUnencodedSlashesInPathLiterals);
         }
 
         [Fact]
@@ -244,6 +246,7 @@ namespace Microsoft.OData.Tests
             using var scope1 = provider.CreateScope();
             var settings = scope1.ServiceProvider.GetRequiredService<ODataUriParserSettings>();
             settings.EnableParsingKeyAsSegment = false;
+            settings.AllowUnencodedSlashesInPathLiterals = false;
 
             var settingsFromSameScope = scope1.ServiceProvider.GetRequiredService<ODataUriParserSettings>();
 
@@ -253,9 +256,66 @@ namespace Microsoft.OData.Tests
             // Instances from the same scope should be the same
             Assert.True(object.ReferenceEquals(settings, settingsFromSameScope));
             Assert.False(settingsFromSameScope.EnableParsingKeyAsSegment);
+            Assert.False(settingsFromSameScope.AllowUnencodedSlashesInPathLiterals);
             // Instances from different scopes should be different
             Assert.False(object.ReferenceEquals(settings, settingsFromOtherScope));
             Assert.True(settingsFromOtherScope.EnableParsingKeyAsSegment);
+            Assert.True(settingsFromOtherScope.AllowUnencodedSlashesInPathLiterals);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AddDefaultODataServices_ConfiguresPathLiteralSegmentation(bool allowUnencodedSlashes)
+        {
+            var services = new ServiceCollection();
+            services.AddDefaultODataServices(configureUriParserAction: settings => settings.AllowUnencodedSlashesInPathLiterals = allowUnencodedSlashes);
+            using var provider = services.BuildServiceProvider();
+            using var scope = provider.CreateScope();
+            var parser = scope.ServiceProvider.GetRequiredService<UriPathParser>();
+
+            var actual = parser.ParsePathIntoSegments(new Uri("http://host/People('a/b')"), new Uri("http://host/"));
+
+            Assert.Equal(allowUnencodedSlashes ? new[] { "People('a/b')" } : new[] { "People('a", "b')" }, actual);
+        }
+
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void AddDefaultODataServices_PublicUriParserHonorsSettingsChangedAfterPathParserResolution(bool initialValue, bool updatedValue)
+        {
+            var services = new ServiceCollection();
+            services.AddDefaultODataServices(configureUriParserAction: settings => settings.AllowUnencodedSlashesInPathLiterals = initialValue);
+            using var provider = services.BuildServiceProvider();
+            using var scope = provider.CreateScope();
+            var pathParser = scope.ServiceProvider.GetRequiredService<UriPathParser>();
+            var serviceRoot = new Uri("http://host/");
+            var requestUri = new Uri(serviceRoot, "People('a/b')");
+            Assert.Equal(initialValue ? new[] { "People('a/b')" } : new[] { "People('a", "b')" }, pathParser.ParsePathIntoSegments(requestUri, serviceRoot));
+
+            var model = new EdmModel();
+            var person = new EdmEntityType("NS", "Person");
+            person.AddKeys(person.AddStructuralProperty("Id", EdmPrimitiveTypeKind.String, false));
+            model.AddElement(person);
+            var container = new EdmEntityContainer("NS", "Container");
+            container.AddEntitySet("People", person);
+            model.AddElement(container);
+            var parser = new ODataUriParser(model, serviceRoot, requestUri, scope.ServiceProvider);
+            parser.Settings.AllowUnencodedSlashesInPathLiterals = updatedValue;
+
+            if (updatedValue)
+            {
+                var key = Assert.IsType<KeySegment>(parser.ParsePath().LastSegment);
+                Assert.Equal("a/b", Assert.Single(key.Keys).Value);
+            }
+            else
+            {
+                Assert.Throws<ODataException>(() => parser.ParsePath());
+            }
+
+            var encodedParser = new ODataUriParser(model, serviceRoot, new Uri(serviceRoot, "People('a%2Fb')"), scope.ServiceProvider);
+            var encodedKey = Assert.IsType<KeySegment>(encodedParser.ParsePath().LastSegment);
+            Assert.Equal("a/b", Assert.Single(encodedKey.Keys).Value);
         }
 
         /// <summary>

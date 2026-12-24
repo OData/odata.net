@@ -25,6 +25,65 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
         }
 
         [Theory]
+        [InlineData("People('a/b')", new[] { "People('a", "b')" })]
+        [InlineData("People(%27a/b%27)", new[] { "People('a", "b')" })]
+        [InlineData("People%28%27a/b%27%29", new[] { "People('a", "b')" })]
+        [InlineData("People('O''Neil/Jack')/Name", new[] { "People('O''Neil", "Jack')", "Name" })]
+        [InlineData("People(Id='a/b',Tenant='c/d')", new[] { "People(Id='a", "b',Tenant='c", "d')" })]
+        [InlineData("Find(value='a/b')", new[] { "Find(value='a", "b')" })]
+        [InlineData("People('a%2Fb/c')", new[] { "People('a/b", "c')" })]
+        [InlineData("People('/a/')", new[] { "People('", "a", "')" })]
+        [InlineData("One(/Two('a/b')/Three", new[] { "One(", "Two('a", "b')", "Three" })]
+        [InlineData("People('a/b", new[] { "People('a", "b" })]
+        [InlineData("People('a')/Name", new[] { "People('a')", "Name" })]
+        [InlineData("", new string[0])]
+        public void ParsePathCanDisableUnencodedSlashesInPathLiterals(string path, string[] expected)
+        {
+            var parser = new UriPathParser(new ODataUriParserSettings { AllowUnencodedSlashesInPathLiterals = false });
+
+            var actual = parser.ParsePathIntoSegments(new Uri(this.baseUri, path), this.baseUri);
+
+            Assert.Equal(expected, actual);
+        }
+
+        [Theory]
+        [InlineData(true, "People('a%2Fb')", "People('a/b')")]
+        [InlineData(false, "People('a%2Fb')", "People('a/b')")]
+        [InlineData(true, "People%28%27a%2fb%27%29", "People('a/b')")]
+        [InlineData(false, "People%28%27a%2fb%27%29", "People('a/b')")]
+        [InlineData(true, "People('a%252Fb')", "People('a%2Fb')")]
+        [InlineData(false, "People('a%252Fb')", "People('a%2Fb')")]
+        [InlineData(true, "People('O%27%27Neil%2FJack')", "People('O''Neil/Jack')")]
+        [InlineData(false, "People('O%27%27Neil%2FJack')", "People('O''Neil/Jack')")]
+        public void ParsePathDecodesSlashesExactlyOnceInEitherMode(bool allowUnencodedSlashes, string path, string expected)
+        {
+            var parser = new UriPathParser(new ODataUriParserSettings { AllowUnencodedSlashesInPathLiterals = allowUnencodedSlashes });
+
+            var actual = parser.ParsePathIntoSegments(new Uri(this.baseUri, path), this.baseUri);
+
+            Assert.Equal(expected, Assert.Single(actual));
+        }
+
+        [Theory]
+        [InlineData(null, "People('a/b')")]
+        [InlineData("api/", "api/People('a/b')")]
+        [InlineData("http://host/api/", "http://host/api/People('a/b')")]
+        public void ParsePathStrictModePreservesRelativeUrisAndSegmentLimits(string root, string request)
+        {
+            var baseUri = root == null ? null : new Uri(root, UriKind.RelativeOrAbsolute);
+            var fullUri = new Uri(request, UriKind.RelativeOrAbsolute);
+            var parser = new UriPathParser(new ODataUriParserSettings { AllowUnencodedSlashesInPathLiterals = false, PathLimit = 2 });
+            Assert.Equal(new[] { "People('a", "b')" }, parser.ParsePathIntoSegments(fullUri, baseUri));
+
+            parser = new UriPathParser(new ODataUriParserSettings { AllowUnencodedSlashesInPathLiterals = false, PathLimit = 1 });
+            var exception = Assert.Throws<ODataException>(() => parser.ParsePathIntoSegments(fullUri, baseUri));
+            Assert.Equal(SRResources.UriQueryPathParser_TooManySegments, exception.Message);
+
+            var encodedUri = new Uri(request.Replace("a/b", "a%2Fb"), UriKind.RelativeOrAbsolute);
+            Assert.Equal("People('a/b')", Assert.Single(parser.ParsePathIntoSegments(encodedUri, baseUri)));
+        }
+
+        [Theory]
         [InlineData("One(((", new[] { "One(((" })]
         [InlineData("One%28%28%28", new[] { "One(((" })]
         [InlineData("One(('a/b')", new[] { "One(('a/b')" })]
