@@ -1433,7 +1433,8 @@ namespace Microsoft.OData.UriParser
         /// 1) Json Object: { "name": "value", "number": 42 }, the key should be string literal, the value can be anything.
         /// 2) Route constraints: {id:int}
         ///    however, from the existing test cases, it seems the current implementation accepts any expression as route constraint, for example: {*&%%}, which is weird but we need to keep it for back-compatibility.
-        ///    So we treat any expression within braces that cannot be parsed as JSON object as route constraint and return the whole expression as a literal token.
+        ///    Return a candidate template token for non-JSON expressions. Binding checks the template setting
+        ///    and distinguishes braced GUIDs in typed 'in' lists.
         /// </summary>
         /// <remarks>The string literal for JSON object should be enclosed in double quotes. However, for back-compatibility, single quotes are also allowed.</remarks>
         /// <returns>The lexical token representing the expression.</returns>

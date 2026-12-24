@@ -3595,16 +3595,33 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             Assert.Equal("RelatedSSNs", Assert.IsType<CollectionPropertyAccessNode>(inNode.Right).Property.Name);
         }
 
-        [Fact]
-        public void FilterWithInOperationPreservesBracedGuidWithExponentLikePrefix()
+        [Theory]
+        [InlineData("({1eab3456-1234-4abc-abcd-00000f000000})")]
+        [InlineData("[{1eab3456-1234-4abc-abcd-00000f000000}]")]
+        public void FilterWithInOperationPreservesBracedGuidWithExponentLikePrefix(string values)
         {
-            const string values = "({1eab3456-1234-4abc-abcd-00000f000000})";
             FilterClause filter = ParseFilter("MyGuid in " + values,
                 HardCodedTestModel.TestModel, HardCodedTestModel.GetPersonType());
 
             var inNode = Assert.IsType<InNode>(filter.Expression);
             var collection = Assert.IsType<CollectionConstantNode>(inNode.Right);
-            Assert.Single(collection.Items);
+            var item = Assert.IsType<ConstantNode>(Assert.Single(collection.Items));
+            Assert.Equal(Guid.Parse("1eab3456-1234-4abc-abcd-00000f000000"), Assert.IsType<Guid>(item.Value));
+            Assert.True(item.TypeReference.IsGuid());
+            Assert.Equal(values, collection.LiteralText.ToString());
+        }
+
+        [Fact]
+        public void FilterWithInOperationBindsMixedGuidFormatsInOrder()
+        {
+            const string values = "(D01663CF-EB21-4A0E-88E0-361C10ACE7FD, {492CF54A-84C9-490C-A7A4-B5010FAD8104}, null)";
+            FilterClause filter = ParseFilter("MyGuid in " + values, HardCodedTestModel.TestModel, HardCodedTestModel.GetPersonType());
+
+            var collection = Assert.IsType<CollectionConstantNode>(Assert.IsType<InNode>(filter.Expression).Right);
+            Assert.Collection(collection.Items,
+                item => Assert.Equal(Guid.Parse("D01663CF-EB21-4A0E-88E0-361C10ACE7FD"), Assert.IsType<ConstantNode>(item).Value),
+                item => Assert.Equal(Guid.Parse("492CF54A-84C9-490C-A7A4-B5010FAD8104"), Assert.IsType<ConstantNode>(item).Value),
+                item => Assert.Null(Assert.IsType<ConstantNode>(item).Value));
             Assert.Equal(values, collection.LiteralText.ToString());
         }
 

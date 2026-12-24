@@ -377,7 +377,7 @@ namespace Microsoft.OData.UriParser
         /// <returns>The bound In token.</returns>
         protected virtual QueryNode BindIn(InToken inToken)
         {
-            InBinder inBinder = new InBinder(Bind, this.BindingState.Configuration.Resolver);
+            InBinder inBinder = new InBinder(Bind, this.BindingState.Configuration);
             return inBinder.BindInOperator(inToken);
         }
 
