@@ -24,12 +24,18 @@ namespace Microsoft.OData.UriParser
         private readonly int maxSegments;
 
         /// <summary>
+        /// The URI parser settings.
+        /// </summary>
+        private readonly ODataUriParserSettings settings;
+
+        /// <summary>
         /// Constructor.
         /// </summary>
         /// <param name="settings">The Uri parser settings.</param>
         public UriPathParser(ODataUriParserSettings settings)
         {
             this.maxSegments = settings.PathLimit;
+            this.settings = settings;
         }
 
         /// <summary>
@@ -42,6 +48,7 @@ namespace Microsoft.OData.UriParser
         {
             // Necessary: UriUtils.UriInvariantInsensitiveIsBaseOf relies on absolute/non-null; Debug.Assert is no-op in release.
             ExceptionUtils.CheckArgumentNotNull(fullUri, nameof(fullUri));
+            bool allowUnencodedSlashesInPathLiterals = this.settings.AllowUnencodedSlashesInPathLiterals;
 
             if (serviceBaseUri == null)
             {
@@ -345,7 +352,7 @@ namespace Microsoft.OData.UriParser
                         continue;
                     }
 
-                    if (c == '(' || IsPercent28(fullPath, i))
+                    if (allowUnencodedSlashesInPathLiterals && (c == '(' || IsPercent28(fullPath, i)))
                     {
                         // Attempt to consume a *balanced* parenthetical (key/function args). If successful,
                         // append it as a whole so that any '/' within quoted literals does not split the segment.

@@ -1,0 +1,2 @@
+Microsoft.OData.UriParser.ODataUriParserSettings.AllowUnencodedSlashesInPathLiterals.get -> bool
+Microsoft.OData.UriParser.ODataUriParserSettings.AllowUnencodedSlashesInPathLiterals.set -> void

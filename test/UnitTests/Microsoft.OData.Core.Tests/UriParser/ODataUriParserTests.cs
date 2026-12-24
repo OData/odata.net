@@ -35,6 +35,40 @@ namespace Microsoft.OData.Tests.UriParser
         private readonly Uri FullUri = new Uri("http://host/People");
 
         [Theory]
+        [InlineData(true, "People('a/b')", "a/b")]
+        [InlineData(false, "People('a/b')", null)]
+        [InlineData(true, "People%28%27a/b%27%29", "a/b")]
+        [InlineData(false, "People%28%27a/b%27%29", null)]
+        [InlineData(false, "People('a%2Fb')", "a/b")]
+        [InlineData(false, "People(Id='a%2fb')", "a/b")]
+        [InlineData(false, "People('a%252Fb')", "a%2Fb")]
+        [InlineData(false, "People('O%27%27Neil%2FJack')/Name", "O'Neil/Jack")]
+        public void ParsePathHonorsUnencodedSlashSetting(bool allowUnencodedSlashes, string relativeUri, string expectedKey)
+        {
+            var model = new EdmModel();
+            var person = new EdmEntityType("NS", "Person");
+            person.AddKeys(person.AddStructuralProperty("Id", EdmPrimitiveTypeKind.String, false));
+            person.AddStructuralProperty("Name", EdmPrimitiveTypeKind.String);
+            model.AddElement(person);
+            var container = new EdmEntityContainer("NS", "Container");
+            container.AddEntitySet("People", person);
+            model.AddElement(container);
+            var parser = new ODataUriParser(model, new Uri("http://host/"), new Uri("http://host/" + relativeUri));
+            parser.Settings.AllowUnencodedSlashesInPathLiterals = allowUnencodedSlashes;
+
+            if (expectedKey == null)
+            {
+                Assert.Throws<ODataException>(() => parser.ParsePath());
+            }
+            else
+            {
+                var path = parser.ParsePath();
+                var key = Assert.IsType<KeySegment>(path.ElementAt(1));
+                Assert.Equal(expectedKey, Assert.Single(key.Keys).Value);
+            }
+        }
+
+        [Theory]
         [InlineData(false)] // parentheses key delimiter: Appointments(13:20:00)
         [InlineData(true)]  // key-as-segment delimiter:  Appointments/13:20:00
         public void ParseUriWithTimeOfDayKeyReturnsValidKeySegment(bool keyAsSegment)
