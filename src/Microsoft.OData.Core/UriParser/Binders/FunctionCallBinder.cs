@@ -529,6 +529,19 @@ namespace Microsoft.OData.UriParser
                 }
                 else
                 {
+                    // A reused alias retains the collection type inferred from its first use.
+                    if (item.Value is ParameterAliasCollectionNode alias)
+                    {
+                        IEdmTypeReference parameterType = item.Key.Type;
+                        IEdmTypeReference valueType = parameterType.GetCollectionItemType() ?? parameterType;
+                        if ((valueType.IsPrimitive() || valueType.IsEnum() || valueType.IsTypeDefinition()) &&
+                            !alias.CollectionType.IsEquivalentTo(parameterType))
+                        {
+                            throw new ODataException(Error.Format(SRResources.MetadataBinder_CannotConvertToType,
+                                alias.CollectionType.FullName(), parameterType.FullName()));
+                        }
+                    }
+
                     OperationSegmentParameter boundParameter = new OperationSegmentParameter(item.Key.Name, item.Value);
                     boundParameters.Add(boundParameter);
                 }

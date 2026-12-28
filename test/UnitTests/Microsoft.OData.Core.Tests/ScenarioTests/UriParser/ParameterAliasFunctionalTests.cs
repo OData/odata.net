@@ -240,6 +240,33 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
                 });
         }
 
+        [Theory]
+        [InlineData("Enums(a=@x,b=@x)?@x=['Red']", "Collection(NS.Color)", "Collection(NS.Shade)")]
+        [InlineData("Enums(b=@x,a=@x)?@x=['Red']", "Collection(NS.Shade)", "Collection(NS.Color)")]
+        [InlineData("Enums(a=@x,b=@y)?@x=['Red']&@y=@x", "Collection(NS.Color)", "Collection(NS.Shade)")]
+        [InlineData("Primitives(a=@x,b=@x)?@x=[]", "Collection(Edm.Int32)", "Collection(Edm.String)")]
+        [InlineData("Scalar(a=@x,b=@x)?@x=[1]", "Collection(Edm.Int32)", "Edm.Int32")]
+        [InlineData("Nullability(a=@x,b=@x)?@x=[null]", "Collection(Edm.Int32)", "Collection(Edm.Int32)")]
+        public void ParsePath_RejectsCollectionAliasReusedForIncompatibleParameter(string uri, string source, string target)
+        {
+            var parser = new ODataUriParser(CreateCollectionAliasModel(), new Uri(uri, UriKind.Relative));
+            Action parse = () => parser.ParsePath();
+
+            parse.Throws<ODataException>(Error.Format(SRResources.MetadataBinder_CannotConvertToType, source, target));
+        }
+
+        [Theory]
+        [InlineData("Same(a=@x,b=@x)?@x=['Red']", "NS.Color")]
+        [InlineData("Enums(a=@x,b=@y)?@x=['Red']&@y=['Red']", "NS.Shade")]
+        public void ParsePath_BindsCompatibleCollectionAliases(string uri, string secondItemType)
+        {
+            var parser = new ODataUriParser(CreateCollectionAliasModel(), new Uri(uri, UriKind.Relative));
+            var segment = Assert.IsType<OperationImportSegment>(parser.ParsePath().LastSegment);
+
+            var second = Assert.IsType<ParameterAliasCollectionNode>(segment.Parameters.Single(p => p.Name == "b").Value);
+            Assert.Equal(secondItemType, second.ItemType.FullName());
+        }
+
         [Fact]
         public void ParsePath_IntArgumentOnShortParameter()
         {
@@ -1144,6 +1171,37 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
         #endregion
 
         #region private methods
+        private static EdmModel CreateCollectionAliasModel()
+        {
+            var model = new EdmModel();
+            var container = new EdmEntityContainer("NS", "Default");
+            model.AddElement(container);
+            var color = new EdmEnumType("NS", "Color");
+            var shade = new EdmEnumType("NS", "Shade");
+            color.AddMember("Red", new EdmEnumMemberValue(1));
+            shade.AddMember("Red", new EdmEnumMemberValue(1));
+            model.AddElement(color);
+            model.AddElement(shade);
+
+            var colors = EdmCoreModel.GetCollection(new EdmEnumTypeReference(color, false));
+            var numbers = EdmCoreModel.GetCollection(EdmCoreModel.Instance.GetInt32(false));
+            AddFunction("Same", colors, EdmCoreModel.GetCollection(new EdmEnumTypeReference(color, false)));
+            AddFunction("Enums", colors, EdmCoreModel.GetCollection(new EdmEnumTypeReference(shade, false)));
+            AddFunction("Primitives", numbers, EdmCoreModel.GetCollection(EdmCoreModel.Instance.GetString(false)));
+            AddFunction("Scalar", numbers, EdmCoreModel.Instance.GetInt32(false));
+            AddFunction("Nullability", EdmCoreModel.GetCollection(EdmCoreModel.Instance.GetInt32(true)), numbers);
+            return model;
+
+            void AddFunction(string name, IEdmTypeReference first, IEdmTypeReference second)
+            {
+                var function = new EdmFunction("NS", name, EdmCoreModel.Instance.GetBoolean(false));
+                function.AddParameter("a", first);
+                function.AddParameter("b", second);
+                model.AddElement(function);
+                container.AddFunctionImport(function);
+            }
+        }
+
         private void ParseUriAndVerify(
             Uri uri,
             Action<ODataPath, FilterClause, OrderByClause, SelectExpandClause, IDictionary<string, QueryNode>> verifyAction)
