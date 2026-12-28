@@ -331,7 +331,8 @@ public class ModelReferenceClientTests : EndToEndTestBase<ModelReferenceClientTe
 
         context.LoadProperty(truck, "HeadUnit");
         Assert.NotNull(truck.HeadUnit);
-        Assert.Equal("SomeSerialNo", truck.HeadUnit.SerialNo);
+        // PATCH updates the related entity's properties without changing its identity.
+        Assert.Equal("SerialNo1", truck.HeadUnit.SerialNo);
         Assert.Equal((double)5.6, truck.HeadUnit.DimmingLevel);
     }
 
