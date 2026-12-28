@@ -33,7 +33,7 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
         {
             var parser = new SelectExpandParser(text, 800, enableCaseInsensitiveBuiltinIdentifier: caseInsensitive, enableNoDollarQueryOptions: noDollar) { MaxSelectExpandDepth = 1 };
 
-            Assert.Equal(ODataErrorStrings.UriParser_SelectExpandDepthExceeded(option, 2, 1), Assert.Throws<ODataException>(() => { if (expand) { parser.ParseExpand(); } else { parser.ParseSelect(); } }).Message);
+            Assert.Equal($"The query option nesting depth was at least 2 while parsing {option}, but the maximum allowed is 1. To increase the limit, set the 'MaximumSelectExpandDepth' property on ODataUriParserSettings.", Assert.Throws<ODataException>(() => { if (expand) { parser.ParseExpand(); } else { parser.ParseSelect(); } }).Message);
         }
 
         [Fact]
@@ -55,7 +55,7 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
             Assert.Equal(2, parser.ParseSelect().SelectTerms.Count());
 
             parser = new SelectExpandParser("one($select=)", 800) { MaxSelectExpandDepth = 0 };
-            Assert.Equal(ODataErrorStrings.UriParser_SelectExpandDepthExceeded("$select", 1, 0), Assert.Throws<ODataException>(() => parser.ParseSelect()).Message);
+            Assert.Equal("The query option nesting depth was at least 1 while parsing $select, but the maximum allowed is 0. To increase the limit, set the 'MaximumSelectExpandDepth' property on ODataUriParserSettings.", Assert.Throws<ODataException>(() => parser.ParseSelect()).Message);
         }
 
         [Theory]
