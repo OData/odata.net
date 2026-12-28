@@ -140,7 +140,7 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
             Action parse = () => parser.ParseSelect();
 
             // Assert
-            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$select", 1, 0));
+            parse.Throws<ODataException>("The query option nesting depth was at least 1 while parsing $select, but the maximum allowed is 0. To increase the limit, set the 'MaximumSelectExpandDepth' property on ODataUriParserSettings.");
         }
 
         [Fact]
@@ -315,7 +315,7 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
             Action parse = () => parser.ParseExpand();
 
             // Assert
-            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$expand", 3, 2));
+            parse.Throws<ODataException>("The query option nesting depth was at least 3 while parsing $expand, but the maximum allowed is 2. To increase the limit, set the 'MaximumSelectExpandDepth' property on ODataUriParserSettings.");
         }
 
         [Fact]
