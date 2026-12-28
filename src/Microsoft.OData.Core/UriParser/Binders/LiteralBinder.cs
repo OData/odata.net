@@ -173,22 +173,21 @@ namespace Microsoft.OData.UriParser
             IEdmEnumType enumType = targetType.AsEnum().EnumDefinition();
             Debug.Assert(enumType != null);
 
-            StringComparison stringComparison = bindingState != null ?
-                bindingState.Configuration.Resolver.EnableCaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal :
-                StringComparison.Ordinal;
-
-            // Be noted: for the enum literal, it's single enum value.
-            // Enum literal can also be combined values (e.g. "Red, Green, Blue", "1,2,4"), it's valid for example: "~/MyFunction(myColor=NS.MyColor'Red, Green, Blue')". So far, it's handled by DottedIndenfierBinder.
-            // For literal token, we also allow the combined enum values, but we don't support the mixed form (e.g. "Red, 1", "Red, Green, 1").
-            // "Red, Green, Blue", "1,2,4"   --> valid for flag enum, will support it in the next step.
-            // ['Red','Green', 'Blue'] or [1,2,4] --> valid for collection (it's not single literal).
             if (inferredType.IsString())
             {
-                // "Red" or "1", or "Red, Green, Blue", or "1, 2, 4"
-                string memberName = literalToken.Value.ToString(); // don't use the OriginalText here since it contains the quotes for string literals.
+                StringComparison stringComparison = bindingState?.Configuration.Resolver.EnableCaseInsensitive == true
+                    ? StringComparison.OrdinalIgnoreCase
+                    : StringComparison.Ordinal;
+                string memberName = literalToken.Value.ToString();
                 if (enumType.ContainsMember(memberName, stringComparison))
                 {
                     enumNode = CreateConstantNode(new ODataEnumValue(memberName, enumType.FullTypeName()), literalToken.OriginalText, targetType);
+                    return true;
+                }
+
+                if (enumType.IsFlags && memberName.Contains(',') && TryParseNamedFlags(enumType, memberName, stringComparison, out long flags))
+                {
+                    enumNode = CreateConstantNode(new ODataEnumValue(flags.ToString(CultureInfo.InvariantCulture), enumType.FullTypeName()), literalToken.OriginalText, targetType);
                     return true;
                 }
             }
@@ -204,6 +203,33 @@ namespace Microsoft.OData.UriParser
             }
 
             throw new ODataException(Error.Format(SRResources.Binder_IsNotValidEnumConstant, literalToken.OriginalText));
+        }
+
+        // Unlike EnumHelper.TryParseEnum, unqualified string literals must not mix names and numeric values.
+        private static bool TryParseNamedFlags(IEdmEnumType enumType, ReadOnlySpan<char> names, StringComparison comparison, out long flags)
+        {
+            flags = 0;
+            foreach (Range range in names.Split(','))
+            {
+                ReadOnlySpan<char> name = names[range].Trim();
+                bool found = false;
+                foreach (IEdmEnumMember member in enumType.Members)
+                {
+                    if (name.Equals(member.Name, comparison))
+                    {
+                        flags |= member.Value.Value;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>

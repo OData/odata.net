@@ -273,8 +273,10 @@ namespace Microsoft.OData.Tests.UriParser.Binders
             Assert.IsType<ODataEnumValue>(result.Value);
         }
 
-        [Fact]
-        public void BindLiteralShouldThrowForInvalidEnumValue()
+        [Theory]
+        [InlineData("InvalidColor")]
+        [InlineData("Red,Blue")]
+        public void BindLiteralShouldThrowForInvalidEnumValue(string value)
         {
             var bindingState = CreateBindingState();
             var enumType = new EdmEnumType("TestNamespace", "TestColor", EdmPrimitiveTypeKind.Int32, false);
@@ -282,7 +284,7 @@ namespace Microsoft.OData.Tests.UriParser.Binders
             enumType.AddMember("Blue", new EdmEnumMemberValue(2));
             var colorType = new EdmEnumTypeReference(enumType, false);
 
-            var token = new LiteralToken("InvalidColor", "'InvalidColor'", EdmCoreModel.Instance.GetString(false))
+            var token = new LiteralToken(value, $"'{value}'", EdmCoreModel.Instance.GetString(false))
             {
                 ExpectedType = colorType
             };
