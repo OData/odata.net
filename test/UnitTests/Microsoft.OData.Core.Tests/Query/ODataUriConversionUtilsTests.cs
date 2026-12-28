@@ -7,7 +7,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using Microsoft.OData.Edm;
 using Xunit;
 
@@ -15,47 +14,48 @@ namespace Microsoft.OData.Tests.Query
 {
     public class ODataUriConvesionUtilsTests
     {
-        public static IEnumerable<object[]> AvailableCultures => CultureInfo.GetCultures(CultureTypes.AllCultures).Select(culture => new object[] { culture.Name });
+        private static CultureInfo[] AvailableCultures => CultureInfo.GetCultures(CultureTypes.AllCultures);
+
+        public static IEnumerable<object[]> DecimalBoundaryCases => new[]
+        {
+            new object[] { Math.BitDecrement((double)decimal.MaxValue), "79228162514264300000000000000" },
+            new object[] { Math.BitIncrement((double)decimal.MinValue), "-79228162514264300000000000000" }
+        };
 
         [Theory]
-        [MemberData(nameof(AvailableCultures))]
-        public void CoerceDoubleToDecimalUsesInvariantCulture(string cultureName)
+        [InlineData(0D, "0")]
+        [InlineData(-0D, "-0")]
+        [InlineData(0.1D, "0.1")]
+        [InlineData(-0.1D, "-0.1")]
+        [InlineData(1234567.89D, "1234567.89")]
+        [InlineData(-1234567.89D, "-1234567.89")]
+        [InlineData(1.2345678901234567D, "1.2345678901234567")]
+        [InlineData(-1.2345678901234567D, "-1.2345678901234567")]
+        [InlineData(123456789012345.67D, "123456789012345.67")]
+        [InlineData(0.00012345678901234567D, "0.00012345678901234567")]
+        [InlineData(1E-28D, "0.0000000000000000000000000001")]
+        [InlineData(-1E-28D, "-0.0000000000000000000000000001")]
+        [InlineData(1E-29D, "0")]
+        [InlineData(-1E-29D, "0")]
+        [InlineData(double.Epsilon, "0")]
+        [InlineData(-double.Epsilon, "0")]
+        [InlineData(1E28D, "10000000000000000000000000000")]
+        [InlineData(-1E28D, "-10000000000000000000000000000")]
+        [InlineData(7E28D, "70000000000000000000000000000")]
+        [InlineData(-7E28D, "-70000000000000000000000000000")]
+        [MemberData(nameof(DecimalBoundaryCases))]
+        public void CoerceDoubleToDecimalUsesInvariantCulture(double value, string expected)
         {
             CultureInfo originalCulture = CultureInfo.CurrentCulture;
             try
             {
-                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
-                var cases = new (double Value, string Expected)[]
+                foreach (CultureInfo culture in AvailableCultures)
                 {
-                    (0D, "0"),
-                    (-0D, "0"),
-                    (0.1D, "0.1"),
-                    (-0.1D, "-0.1"),
-                    (1234567.89D, "1234567.89"),
-                    (-1234567.89D, "-1234567.89"),
-                    (1.2345678901234567D, "1.2345678901234567"),
-                    (-1.2345678901234567D, "-1.2345678901234567"),
-                    (123456789012345.67D, "123456789012345.67"),
-                    (0.00012345678901234567D, "0.00012345678901234567"),
-                    (1E-28D, "0.0000000000000000000000000001"),
-                    (-1E-28D, "-0.0000000000000000000000000001"),
-                    (1E-29D, "0"),
-                    (-1E-29D, "0"),
-                    (double.Epsilon, "0"),
-                    (-double.Epsilon, "0"),
-                    (1E28D, "10000000000000000000000000000"),
-                    (-1E28D, "-10000000000000000000000000000"),
-                    (7E28D, "70000000000000000000000000000"),
-                    (-7E28D, "-70000000000000000000000000000"),
-                    (Math.BitDecrement((double)decimal.MaxValue), "79228162514264300000000000000"),
-                    (Math.BitIncrement((double)decimal.MinValue), "-79228162514264300000000000000")
-                };
+                    CultureInfo.CurrentCulture = culture;
 
-                foreach (var testCase in cases)
-                {
-                    object result = ODataUriConversionUtils.CoerceNumericType(testCase.Value, EdmCoreModel.Instance.GetPrimitiveType(EdmPrimitiveTypeKind.Decimal));
+                    object result = ODataUriConversionUtils.CoerceNumericType(value, EdmCoreModel.Instance.GetPrimitiveType(EdmPrimitiveTypeKind.Decimal));
 
-                    Assert.Equal(decimal.Parse(testCase.Expected, CultureInfo.InvariantCulture), Assert.IsType<decimal>(result));
+                    Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), Assert.IsType<decimal>(result));
                 }
             }
             finally
@@ -65,16 +65,24 @@ namespace Microsoft.OData.Tests.Query
         }
 
         [Theory]
-        [MemberData(nameof(AvailableCultures))]
-        public void CoerceDoubleToDecimalPreservesOverflowBehavior(string cultureName)
+        [InlineData(7.922816251426434E28D)]
+        [InlineData(-7.922816251426434E28D)]
+        [InlineData(1E29D)]
+        [InlineData(-1E29D)]
+        [InlineData(double.MaxValue)]
+        [InlineData(double.MinValue)]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(double.NegativeInfinity)]
+        [InlineData(double.NaN)]
+        public void CoerceDoubleToDecimalPreservesOverflowBehavior(double value)
         {
             CultureInfo originalCulture = CultureInfo.CurrentCulture;
             try
             {
-                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
-
-                foreach (double value in new[] { 7.922816251426434E28D, -7.922816251426434E28D, 1E29D, -1E29D, double.MaxValue, double.MinValue, double.PositiveInfinity, double.NegativeInfinity, double.NaN })
+                foreach (CultureInfo culture in AvailableCultures)
                 {
+                    CultureInfo.CurrentCulture = culture;
+
                     Assert.Throws<OverflowException>(() => ODataUriConversionUtils.CoerceNumericType(value, EdmCoreModel.Instance.GetPrimitiveType(EdmPrimitiveTypeKind.Decimal)));
                 }
             }
