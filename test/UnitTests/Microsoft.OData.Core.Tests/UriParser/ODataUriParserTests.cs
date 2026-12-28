@@ -33,6 +33,41 @@ namespace Microsoft.OData.Tests.UriParser
         private readonly Uri FullUri = new Uri("http://host/People");
 
         [Theory]
+        [InlineData("de-DE", "1234567.89")]
+        [InlineData("fr-FR", "1234567.89")]
+        [InlineData("en-US", "1234567.89")]
+        [InlineData("de-DE", "-1234567.89")]
+        [InlineData("de-DE", "1.2345678901234567")]
+        [InlineData("fr-FR", "1.2345678901234567")]
+        public void ParseFilterConvertsDoubleToDecimalUsingInvariantCulture(string cultureName, string literal)
+        {
+            CultureInfo originalCulture = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+                EdmModel model = new EdmModel();
+                EdmEntityType product = new EdmEntityType("NS", "Product");
+                product.AddStructuralProperty("Price", EdmPrimitiveTypeKind.Decimal);
+                model.AddElement(product);
+                EdmEntityContainer container = new EdmEntityContainer("NS", "Container");
+                container.AddEntitySet("Products", product);
+                model.AddElement(container);
+                ODataUriParser parser = new ODataUriParser(model, new Uri("Products?$filter=Price eq " + literal, UriKind.Relative));
+
+                BinaryOperatorNode expression = Assert.IsType<BinaryOperatorNode>(parser.ParseFilter().Expression);
+                ConstantNode constant = Assert.IsType<ConstantNode>(expression.Right);
+
+                Assert.True(constant.TypeReference.IsDecimal());
+                Assert.Equal(decimal.Parse(literal, CultureInfo.InvariantCulture), Assert.IsType<decimal>(constant.Value));
+                Assert.Equal(literal, constant.LiteralText);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = originalCulture;
+            }
+        }
+
+        [Theory]
         [InlineData(false)] // parentheses key delimiter: Appointments(13:20:00)
         [InlineData(true)]  // key-as-segment delimiter:  Appointments/13:20:00
         public void ParseUriWithTimeOfDayKeyReturnsValidKeySegment(bool keyAsSegment)
