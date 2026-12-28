@@ -3630,7 +3630,7 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
         [InlineData(1)]
         [InlineData(32)]
         [InlineData(1024)]
-        public void FilterWithBracedGuidCollectionPreservesTemplateValuesAndDuplicates(int count)
+        public void FilterWithBracedGuidCollectionPreservesValuesAndDuplicates(int count)
         {
             const string literal = "{1eab3456-1234-4abc-abcd-00000f000000}";
             string values = "(" + string.Join(",", Enumerable.Repeat(literal, count)) + ")";
@@ -3646,7 +3646,7 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             foreach (var item in collection.Items)
             {
                 var constant = Assert.IsType<ConstantNode>(item);
-                Assert.IsType<UriTemplateExpression>(constant.Value);
+                Assert.Equal(Guid.Parse("1eab3456-1234-4abc-abcd-00000f000000"), Assert.IsType<Guid>(constant.Value));
                 Assert.Equal(literal, constant.LiteralText);
             }
         }

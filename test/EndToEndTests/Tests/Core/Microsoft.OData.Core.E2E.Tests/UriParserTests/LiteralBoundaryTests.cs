@@ -14,7 +14,7 @@ public class LiteralBoundaryTests
     [Theory]
     [InlineData(1)]
     [InlineData(16)]
-    public void BracedGuidPreservesTemplateBindingAndOtherOptionsAcrossUriRoundTrip(int depth)
+    public void BracedGuidPreservesValueAndOtherOptionsAcrossUriRoundTrip(int depth)
     {
         var model = new EdmModel();
         var type = new EdmEntityType("Tests", "Item");
@@ -32,7 +32,7 @@ public class LiteralBoundaryTests
         var expression = Assert.IsType<InNode>(parsed.Filter.Expression);
         var collection = Assert.IsType<CollectionConstantNode>(expression.Right);
         var constant = Assert.IsType<ConstantNode>(Assert.Single(collection.Items));
-        Assert.IsType<UriTemplateExpression>(constant.Value);
+        Assert.Equal(Guid.Parse("1eab3456-1234-4abc-abcd-00000f000000"), Assert.IsType<Guid>(constant.Value));
         Assert.Equal(literal, constant.LiteralText);
         Assert.Equal(EdmPrimitiveTypeKind.Guid, collection.ItemType.PrimitiveKind());
         Assert.Equal("ID", Assert.IsType<SingleValuePropertyAccessNode>(expression.Left).Property.Name);
@@ -46,7 +46,7 @@ public class LiteralBoundaryTests
         var reparsedExpression = Assert.IsType<InNode>(reparsed.Filter.Expression);
         var reparsedCollection = Assert.IsType<CollectionConstantNode>(reparsedExpression.Right);
         var reparsedConstant = Assert.IsType<ConstantNode>(Assert.Single(reparsedCollection.Items));
-        Assert.IsType<UriTemplateExpression>(reparsedConstant.Value);
+        Assert.Equal(Guid.Parse("1eab3456-1234-4abc-abcd-00000f000000"), Assert.IsType<Guid>(reparsedConstant.Value));
         Assert.Equal(literal, reparsedConstant.LiteralText);
         Assert.Equal(rebuilt, reparsed.BuildUri(ODataUrlKeyDelimiter.Parentheses));
     }
