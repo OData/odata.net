@@ -28,7 +28,15 @@ public class DecimalFilterCultureTests : EndToEndTestBase<DecimalFilterCultureTe
     {
     }
 
-    public static IEnumerable<object[]> AvailableCultures => CultureInfo.GetCultures(CultureTypes.AllCultures).Select(culture => new object[] { culture.Name });
+    private static CultureInfo[] AvailableCultures => CultureInfo.GetCultures(CultureTypes.AllCultures);
+
+    public static IEnumerable<object[]> DecimalBoundaryCases => new[]
+    {
+        new object[] { Math.BitDecrement((double)decimal.MaxValue).ToString("R", CultureInfo.InvariantCulture) + "D", 10, "79228162514264300000000000000", false },
+        new object[] { Math.BitDecrement((double)decimal.MaxValue).ToString("R", CultureInfo.InvariantCulture) + "D", 10, "79228162514264300000000000000", true },
+        new object[] { Math.BitIncrement((double)decimal.MinValue).ToString("R", CultureInfo.InvariantCulture) + "D", 11, "-79228162514264300000000000000", false },
+        new object[] { Math.BitIncrement((double)decimal.MinValue).ToString("R", CultureInfo.InvariantCulture) + "D", 11, "-79228162514264300000000000000", true }
+    };
 
     public class TestsStartup : TestStartupBase
     {
@@ -89,98 +97,110 @@ public class DecimalFilterCultureTests : EndToEndTestBase<DecimalFilterCultureTe
     }
 
     [Theory]
-    [MemberData(nameof(AvailableCultures))]
-    public async Task DecimalFiltersReturnExactMatchingValuesAcrossCultures(string cultureName)
+    [InlineData("1234567.89", 1, "1234567.89", false)]
+    [InlineData("1234567.89", 1, "1234567.89", true)]
+    [InlineData("-1234567.89", 2, "-1234567.89", false)]
+    [InlineData("-1234567.89", 2, "-1234567.89", true)]
+    [InlineData("1.2345678901234567", 3, "1.2345678901234567", false)]
+    [InlineData("1.2345678901234567", 3, "1.2345678901234567", true)]
+    [InlineData("-1.2345678901234567", 4, "-1.2345678901234567", false)]
+    [InlineData("-1.2345678901234567", 4, "-1.2345678901234567", true)]
+    [InlineData("0.00012345678901234567", 5, "0.00012345678901234567", false)]
+    [InlineData("0.00012345678901234567", 5, "0.00012345678901234567", true)]
+    [InlineData("1E-28D", 6, "0.0000000000000000000000000001", false)]
+    [InlineData("1E-28D", 6, "0.0000000000000000000000000001", true)]
+    [InlineData("-0.0", 7, "0", false)]
+    [InlineData("-0.0", 7, "0", true)]
+    [InlineData("7E+28D", 8, "70000000000000000000000000000", false)]
+    [InlineData("7E+28D", 8, "70000000000000000000000000000", true)]
+    [MemberData(nameof(DecimalBoundaryCases))]
+    public async Task DecimalFiltersReturnExactMatchingValuesAcrossCultures(string literal, int id, string expected, bool includeQueryOptions)
     {
-        var cases = new (string Literal, int Id, decimal Expected)[]
+        string options = includeQueryOptions ? "&$select=Id,Price&$orderby=Id&$count=true" : "";
+        foreach (CultureInfo culture in AvailableCultures)
         {
-            ("1234567.89", 1, 1234567.89m),
-            ("-1234567.89", 2, -1234567.89m),
-            ("1.2345678901234567", 3, 1.2345678901234567m),
-            ("-1.2345678901234567", 4, -1.2345678901234567m),
-            ("0.00012345678901234567", 5, 0.00012345678901234567m),
-            ("1E-28D", 6, 0.0000000000000000000000000001m),
-            ("-0.0", 7, 0m),
-            ("7E+28D", 8, 70000000000000000000000000000m),
-            (Math.BitDecrement((double)decimal.MaxValue).ToString("R", CultureInfo.InvariantCulture) + "D", 10, 79228162514264300000000000000m),
-            (Math.BitIncrement((double)decimal.MinValue).ToString("R", CultureInfo.InvariantCulture) + "D", 11, -79228162514264300000000000000m)
-        };
-
-        foreach (var testCase in cases)
-        {
-            foreach (string options in new[] { "", "&$select=Id,Price&$orderby=Id&$count=true" })
+            using var request = new HttpRequestMessage(HttpMethod.Get, "odata/DecimalProducts?$filter=" + Uri.EscapeDataString("Price eq " + literal) + options);
+            if (culture.Name.Length > 0)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, "odata/DecimalProducts?$filter=" + Uri.EscapeDataString("Price eq " + testCase.Literal) + options);
-                if (cultureName.Length > 0)
-                {
-                    request.Headers.AcceptLanguage.ParseAdd(cultureName);
-                }
+                request.Headers.AcceptLanguage.ParseAdd(culture.Name);
+            }
 
-                using var response = await Client.SendAsync(request);
-                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-                Assert.Equal(cultureName.Length == 0 ? "(invariant)" : cultureName, Assert.Single(response.Headers.GetValues("X-Test-Culture")));
-                using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                var product = Assert.Single(document.RootElement.GetProperty("value").EnumerateArray());
-                Assert.Equal(testCase.Id, product.GetProperty("Id").GetInt32());
-                Assert.Equal(testCase.Expected, product.GetProperty("Price").GetDecimal());
-                if (options.Length > 0)
-                {
-                    Assert.Equal(1, document.RootElement.GetProperty("@odata.count").GetInt64());
-                }
+            using var response = await Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(culture.Name.Length == 0 ? "(invariant)" : culture.Name, Assert.Single(response.Headers.GetValues("X-Test-Culture")));
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var product = Assert.Single(document.RootElement.GetProperty("value").EnumerateArray());
+            Assert.Equal(id, product.GetProperty("Id").GetInt32());
+            Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), product.GetProperty("Price").GetDecimal());
+            if (includeQueryOptions)
+            {
+                Assert.Equal(1, document.RootElement.GetProperty("@odata.count").GetInt64());
             }
         }
     }
 
     [Theory]
-    [MemberData(nameof(AvailableCultures))]
-    public async Task OutOfRangeDecimalFiltersPreserveOverflowBehaviorWithoutLeakingCulture(string cultureName)
+    [InlineData("7.922816251426434E+28D")]
+    [InlineData("-7.922816251426434E+28D")]
+    [InlineData("1E+29D")]
+    [InlineData("-1E+29D")]
+    [InlineData("1.7976931348623157E+308D")]
+    [InlineData("-1.7976931348623157E+308D")]
+    [InlineData("1E+309D")]
+    [InlineData("-1E+309D")]
+    [InlineData("INF")]
+    [InlineData("-INF")]
+    [InlineData("NaN")]
+    public async Task OutOfRangeDecimalFiltersPreserveOverflowBehaviorWithoutLeakingCulture(string literal)
     {
-        foreach (string literal in new[] { "7.922816251426434E+28D", "-7.922816251426434E+28D", "1E+29D", "-1E+29D", "1.7976931348623157E+308D", "-1.7976931348623157E+308D", "1E+309D", "-1E+309D", "INF", "-INF", "NaN" })
+        foreach (CultureInfo culture in AvailableCultures)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "odata/DecimalProducts?$filter=" + Uri.EscapeDataString("Price eq " + literal));
-            if (cultureName.Length > 0)
+            if (culture.Name.Length > 0)
             {
-                request.Headers.AcceptLanguage.ParseAdd(cultureName);
+                request.Headers.AcceptLanguage.ParseAdd(culture.Name);
             }
 
             // This host does not translate OverflowException; TestServer propagates it to the caller.
             await Assert.ThrowsAsync<OverflowException>(() => Client.SendAsync(request));
-        }
 
-        using var recoveryResponse = await Client.GetAsync("odata/DecimalProducts?$filter=Price%20eq%201234567.89");
-        Assert.Equal(HttpStatusCode.OK, recoveryResponse.StatusCode);
-        Assert.Equal("(invariant)", Assert.Single(recoveryResponse.Headers.GetValues("X-Test-Culture")));
-        using var recoveryDocument = JsonDocument.Parse(await recoveryResponse.Content.ReadAsStringAsync());
-        var recoveredProduct = Assert.Single(recoveryDocument.RootElement.GetProperty("value").EnumerateArray());
-        Assert.Equal(1, recoveredProduct.GetProperty("Id").GetInt32());
-        Assert.Equal(1234567.89m, recoveredProduct.GetProperty("Price").GetDecimal());
+            using var recoveryResponse = await Client.GetAsync("odata/DecimalProducts?$filter=Price%20eq%201234567.89");
+            Assert.Equal(HttpStatusCode.OK, recoveryResponse.StatusCode);
+            Assert.Equal("(invariant)", Assert.Single(recoveryResponse.Headers.GetValues("X-Test-Culture")));
+            using var recoveryDocument = JsonDocument.Parse(await recoveryResponse.Content.ReadAsStringAsync());
+            var recoveredProduct = Assert.Single(recoveryDocument.RootElement.GetProperty("value").EnumerateArray());
+            Assert.Equal(1, recoveredProduct.GetProperty("Id").GetInt32());
+            Assert.Equal(1234567.89m, recoveredProduct.GetProperty("Price").GetDecimal());
+        }
     }
 
     [Theory]
-    [MemberData(nameof(AvailableCultures))]
-    public async Task LocalizedDecimalFiltersReturnBadRequestWithoutLeakingCulture(string cultureName)
+    [InlineData("1234567,89")]
+    [InlineData("1.234.567,89")]
+    [InlineData("1 234 567,89")]
+    public async Task LocalizedDecimalFiltersReturnBadRequestWithoutLeakingCulture(string literal)
     {
-        foreach (string literal in new[] { "1234567,89", "1.234.567,89", "1 234 567,89" })
+        foreach (CultureInfo culture in AvailableCultures)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "odata/DecimalProducts?$filter=" + Uri.EscapeDataString("Price eq " + literal));
-            if (cultureName.Length > 0)
+            if (culture.Name.Length > 0)
             {
-                request.Headers.AcceptLanguage.ParseAdd(cultureName);
+                request.Headers.AcceptLanguage.ParseAdd(culture.Name);
             }
 
             using var response = await Client.SendAsync(request);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            Assert.Equal(cultureName.Length == 0 ? "(invariant)" : cultureName, Assert.Single(response.Headers.GetValues("X-Test-Culture")));
+            Assert.Equal(culture.Name.Length == 0 ? "(invariant)" : culture.Name, Assert.Single(response.Headers.GetValues("X-Test-Culture")));
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             Assert.False(string.IsNullOrWhiteSpace(document.RootElement.GetProperty("error").GetProperty("message").GetString()));
-        }
 
-        using var recoveryResponse = await Client.GetAsync("odata/DecimalProducts?$filter=Price%20eq%201234567.89");
-        Assert.Equal(HttpStatusCode.OK, recoveryResponse.StatusCode);
-        Assert.Equal("(invariant)", Assert.Single(recoveryResponse.Headers.GetValues("X-Test-Culture")));
-        using var recoveryDocument = JsonDocument.Parse(await recoveryResponse.Content.ReadAsStringAsync());
-        var recoveredProduct = Assert.Single(recoveryDocument.RootElement.GetProperty("value").EnumerateArray());
-        Assert.Equal(1, recoveredProduct.GetProperty("Id").GetInt32());
-        Assert.Equal(1234567.89m, recoveredProduct.GetProperty("Price").GetDecimal());
+            using var recoveryResponse = await Client.GetAsync("odata/DecimalProducts?$filter=Price%20eq%201234567.89");
+            Assert.Equal(HttpStatusCode.OK, recoveryResponse.StatusCode);
+            Assert.Equal("(invariant)", Assert.Single(recoveryResponse.Headers.GetValues("X-Test-Culture")));
+            using var recoveryDocument = JsonDocument.Parse(await recoveryResponse.Content.ReadAsStringAsync());
+            var recoveredProduct = Assert.Single(recoveryDocument.RootElement.GetProperty("value").EnumerateArray());
+            Assert.Equal(1, recoveredProduct.GetProperty("Id").GetInt32());
+            Assert.Equal(1234567.89m, recoveredProduct.GetProperty("Price").GetDecimal());
+        }
     }
 }

@@ -32,16 +32,39 @@ namespace Microsoft.OData.Tests.UriParser
         private readonly Uri ServiceRoot = new Uri("http://host");
         private readonly Uri FullUri = new Uri("http://host/People");
 
-        public static IEnumerable<object[]> AvailableCultures => CultureInfo.GetCultures(CultureTypes.AllCultures).Select(culture => new object[] { culture.Name });
+        private static CultureInfo[] AvailableCultures => CultureInfo.GetCultures(CultureTypes.AllCultures);
+
+        public static IEnumerable<object[]> DecimalBoundaryCases => new[]
+        {
+            new object[] { Math.BitDecrement((double)decimal.MaxValue), "79228162514264300000000000000" },
+            new object[] { Math.BitIncrement((double)decimal.MinValue), "-79228162514264300000000000000" }
+        };
 
         [Theory]
-        [MemberData(nameof(AvailableCultures))]
-        public void ParseFilterConvertsDoubleToDecimalUsingInvariantCulture(string cultureName)
+        [InlineData("0.0")]
+        [InlineData("-0.0")]
+        [InlineData("0.1")]
+        [InlineData("-0.1")]
+        [InlineData("1234567.89")]
+        [InlineData("-1234567.89")]
+        [InlineData("1.2345678901234567")]
+        [InlineData("-1.2345678901234567")]
+        [InlineData("123456789012345.67")]
+        [InlineData("0.00012345678901234567")]
+        [InlineData("1E-28D")]
+        [InlineData("-1E-28D")]
+        [InlineData("1E-29D")]
+        [InlineData("-1E-29D")]
+        [InlineData("5E-324D")]
+        [InlineData("1E+28D")]
+        [InlineData("-1E+28D")]
+        [InlineData("7E+28D")]
+        [InlineData("-7E+28D")]
+        public void ParseFilterConvertsDoubleToDecimalUsingInvariantCulture(string literal)
         {
             CultureInfo originalCulture = CultureInfo.CurrentCulture;
             try
             {
-                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
                 EdmModel model = new EdmModel();
                 EdmEntityType product = new EdmEntityType("NS", "Product");
                 product.AddKeys(product.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false));
@@ -51,8 +74,9 @@ namespace Microsoft.OData.Tests.UriParser
                 container.AddEntitySet("Products", product);
                 model.AddElement(container);
                 // The suffix keeps scientific literals on the Double path instead of inferring Single.
-                foreach (string literal in new[] { "0.0", "-0.0", "0.1", "-0.1", "1234567.89", "-1234567.89", "1.2345678901234567", "-1.2345678901234567", "123456789012345.67", "0.00012345678901234567", "1E-28D", "-1E-28D", "1E-29D", "-1E-29D", "5E-324D", "1E+28D", "-1E+28D", "7E+28D", "-7E+28D" })
+                foreach (CultureInfo culture in AvailableCultures)
                 {
+                    CultureInfo.CurrentCulture = culture;
                     ODataUriParser parser = new ODataUriParser(model, new Uri("Products?$filter=" + Uri.EscapeDataString("Price eq " + literal), UriKind.Relative));
 
                     BinaryOperatorNode expression = Assert.IsType<BinaryOperatorNode>(parser.ParseFilter().Expression);
@@ -70,13 +94,12 @@ namespace Microsoft.OData.Tests.UriParser
         }
 
         [Theory]
-        [MemberData(nameof(AvailableCultures))]
-        public void ParseFilterPreservesDecimalBoundaryConversion(string cultureName)
+        [MemberData(nameof(DecimalBoundaryCases))]
+        public void ParseFilterPreservesDecimalBoundaryConversion(double value, string expected)
         {
             CultureInfo originalCulture = CultureInfo.CurrentCulture;
             try
             {
-                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
                 EdmModel model = new EdmModel();
                 EdmEntityType product = new EdmEntityType("NS", "Product");
                 product.AddKeys(product.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false));
@@ -86,22 +109,18 @@ namespace Microsoft.OData.Tests.UriParser
                 container.AddEntitySet("Products", product);
                 model.AddElement(container);
                 // The existing scientific-notation fallback rounds to 15 significant digits.
-                var cases = new (double Value, decimal Expected)[]
+                foreach (CultureInfo culture in AvailableCultures)
                 {
-                    (Math.BitDecrement((double)decimal.MaxValue), 79228162514264300000000000000m),
-                    (Math.BitIncrement((double)decimal.MinValue), -79228162514264300000000000000m)
-                };
+                    CultureInfo.CurrentCulture = culture;
 
-                foreach (var testCase in cases)
-                {
-                    string literal = testCase.Value.ToString("R", CultureInfo.InvariantCulture) + "D";
+                    string literal = value.ToString("R", CultureInfo.InvariantCulture) + "D";
                     ODataUriParser parser = new ODataUriParser(model, new Uri("Products?$filter=" + Uri.EscapeDataString("Price eq " + literal), UriKind.Relative));
 
                     BinaryOperatorNode expression = Assert.IsType<BinaryOperatorNode>(parser.ParseFilter().Expression);
                     ConstantNode constant = Assert.IsType<ConstantNode>(expression.Right);
 
                     Assert.True(constant.TypeReference.IsDecimal());
-                    Assert.Equal(testCase.Expected, Assert.IsType<decimal>(constant.Value));
+                    Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), Assert.IsType<decimal>(constant.Value));
                     Assert.Equal(literal, constant.LiteralText);
                 }
             }
@@ -112,13 +131,22 @@ namespace Microsoft.OData.Tests.UriParser
         }
 
         [Theory]
-        [MemberData(nameof(AvailableCultures))]
-        public void ParseFilterPreservesDecimalOverflowBehavior(string cultureName)
+        [InlineData("7.922816251426434E+28D")]
+        [InlineData("-7.922816251426434E+28D")]
+        [InlineData("1E+29D")]
+        [InlineData("-1E+29D")]
+        [InlineData("1.7976931348623157E+308D")]
+        [InlineData("-1.7976931348623157E+308D")]
+        [InlineData("1E+309D")]
+        [InlineData("-1E+309D")]
+        [InlineData("INF")]
+        [InlineData("-INF")]
+        [InlineData("NaN")]
+        public void ParseFilterPreservesDecimalOverflowBehavior(string literal)
         {
             CultureInfo originalCulture = CultureInfo.CurrentCulture;
             try
             {
-                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
                 EdmModel model = new EdmModel();
                 EdmEntityType product = new EdmEntityType("NS", "Product");
                 product.AddKeys(product.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false));
@@ -128,8 +156,9 @@ namespace Microsoft.OData.Tests.UriParser
                 container.AddEntitySet("Products", product);
                 model.AddElement(container);
 
-                foreach (string literal in new[] { "7.922816251426434E+28D", "-7.922816251426434E+28D", "1E+29D", "-1E+29D", "1.7976931348623157E+308D", "-1.7976931348623157E+308D", "1E+309D", "-1E+309D", "INF", "-INF", "NaN" })
+                foreach (CultureInfo culture in AvailableCultures)
                 {
+                    CultureInfo.CurrentCulture = culture;
                     ODataUriParser parser = new ODataUriParser(model, new Uri("Products?$filter=" + Uri.EscapeDataString("Price eq " + literal), UriKind.Relative));
 
                     Assert.Throws<OverflowException>(() => parser.ParseFilter());
@@ -142,13 +171,14 @@ namespace Microsoft.OData.Tests.UriParser
         }
 
         [Theory]
-        [MemberData(nameof(AvailableCultures))]
-        public void ParseFilterRejectsLocalizedDecimalLiterals(string cultureName)
+        [InlineData("1234567,89")]
+        [InlineData("1.234.567,89")]
+        [InlineData("1 234 567,89")]
+        public void ParseFilterRejectsLocalizedDecimalLiterals(string literal)
         {
             CultureInfo originalCulture = CultureInfo.CurrentCulture;
             try
             {
-                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
                 EdmModel model = new EdmModel();
                 EdmEntityType product = new EdmEntityType("NS", "Product");
                 product.AddKeys(product.AddStructuralProperty("Id", EdmPrimitiveTypeKind.Int32, false));
@@ -158,8 +188,9 @@ namespace Microsoft.OData.Tests.UriParser
                 container.AddEntitySet("Products", product);
                 model.AddElement(container);
 
-                foreach (string literal in new[] { "1234567,89", "1.234.567,89", "1 234 567,89" })
+                foreach (CultureInfo culture in AvailableCultures)
                 {
+                    CultureInfo.CurrentCulture = culture;
                     ODataUriParser parser = new ODataUriParser(model, new Uri("Products?$filter=" + Uri.EscapeDataString("Price eq " + literal), UriKind.Relative));
 
                     Assert.Throws<ODataException>(() => parser.ParseFilter());
