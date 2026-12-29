@@ -465,8 +465,7 @@ namespace Microsoft.OData
                         decimal doubleToDecimalR;
 
                         // To keep the full precision of the current value, which if necessary is all 17 digits of precision supported by the Double type.
-                        if (decimal.TryParse(((Double)primitiveValue).ToString("R", CultureInfo.InvariantCulture),
-                            out doubleToDecimalR))
+                        if (decimal.TryParse(((Double)primitiveValue).ToString("R", CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out doubleToDecimalR))
                         {
                             return doubleToDecimalR;
                         }
