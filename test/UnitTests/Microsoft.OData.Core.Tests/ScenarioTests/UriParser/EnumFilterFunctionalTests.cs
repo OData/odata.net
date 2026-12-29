@@ -586,6 +586,14 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             test.Throws<ArgumentException>(Error.Format(SRResources.Nodes_InNode_CollectionItemTypeMustBeSameAsSingleItemType, "NS.Color", "Edm.Single")); // Float are of Type Edm.Single
         }
 
+        [Fact]
+        public void InListRejectsCombinedFlagsUsingOriginalLiteral()
+        {
+            Action parse = () => ParseFilter("ColorFlags in ('Red,Blue')", this.userModel, this.entityType, this.entitySet);
+
+            parse.Throws<ODataException>(Error.Format(SRResources.Binder_IsNotValidEnumConstant, "'Red,Blue'"));
+        }
+
         [Theory]
         [InlineData("-20", "-20")]
         [InlineData("'-20'", "-20")]

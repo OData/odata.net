@@ -204,7 +204,7 @@ namespace Microsoft.OData.UriParser
                 {
                     if (!enumType.ContainsMember(enumValue.Value, comparison))
                     {
-                        throw new ODataException(Error.Format(SRResources.Binder_IsNotValidEnumConstant, enumValue.Value));
+                        throw new ODataException(Error.Format(SRResources.Binder_IsNotValidEnumConstant, constantNode.LiteralText ?? enumValue.Value));
                     }
                 }
             }

@@ -1516,6 +1516,60 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
 
 #region enum parameter in path
         [Fact]
+        public void ParsePath_CombinedFlagNamesInFunction()
+        {
+            ODataPath path = PathFunctionalTestsUtil.RunParsePath("GetPetCount(colorPattern='Red, Striped')");
+            var segment = Assert.IsType<OperationImportSegment>(path.LastSegment);
+            var node = Assert.IsType<ConstantNode>(Assert.Single(segment.Parameters).Value);
+
+            Assert.Equal("'Red, Striped'", node.LiteralText);
+            Assert.Equal("17", Assert.IsType<ODataEnumValue>(node.Value).Value);
+        }
+
+        [Theory]
+        [InlineData("['Red,Blue']", false)]
+        [InlineData("[\"red, BLUE\"]", false)]
+        [InlineData("['Red,Blue']", true)]
+        public void ParsePath_CombinedFlagNamesAreOneCollectionItem(string argument, bool alias)
+        {
+            var model = new EdmModel();
+            var color = new EdmEnumType("NS", "Color", isFlags: true);
+            color.AddMember("Red", new EdmEnumMemberValue(1));
+            color.AddMember("Blue", new EdmEnumMemberValue(2));
+            model.AddElement(color);
+            var function = new EdmFunction("NS", "Count", EdmCoreModel.Instance.GetInt32(false));
+            function.AddParameter("colors", new EdmCollectionTypeReference(new EdmCollectionType(new EdmEnumTypeReference(color, false))));
+            model.AddElement(function);
+            var container = new EdmEntityContainer("NS", "Default");
+            container.AddFunctionImport(function);
+            model.AddElement(container);
+
+            var uri = new Uri(alias ? $"Count(colors=@colors)?@colors={argument}" : $"Count(colors={argument})", UriKind.Relative);
+            var parser = new ODataUriParser(model, uri) { Resolver = new StringAsEnumResolver { EnableCaseInsensitive = true } };
+            var segment = Assert.IsType<OperationImportSegment>(parser.ParsePath().LastSegment);
+            var value = alias ? parser.ParameterAliasNodes["@colors"] : Assert.Single(segment.Parameters).Value;
+            var collection = Assert.IsType<CollectionConstantNode>(value);
+            var item = Assert.IsType<ConstantNode>(Assert.Single(collection.Items));
+            var enumValue = Assert.IsType<ODataEnumValue>(item.Value);
+
+            Assert.Equal("NS.Color", enumValue.TypeName);
+            Assert.Equal("3", enumValue.Value);
+            Assert.Equal(argument, collection.LiteralText.ToString());
+        }
+
+        [Theory]
+        [InlineData("Red,Unknown")]
+        [InlineData("Red,blue")]
+        [InlineData("Red,2")]
+        [InlineData("1,2")]
+        [InlineData("Red,,Blue")]
+        public void ParsePath_RejectsInvalidFlagCombinations(string value)
+        {
+            PathFunctionalTestsUtil.RunParseErrorPath($"GetPetCount(colorPattern='{value}')",
+                Error.Format(SRResources.Binder_IsNotValidEnumConstant, $"'{value}'"));
+        }
+
+        [Fact]
         public void ParsePath_NullableEnumInFunction()
         {
             ODataPath path = PathFunctionalTestsUtil.RunParsePath("GetPetCountNullable(colorPattern=Fully.Qualified.Namespace.ColorPattern'BlueYellowStriped')");
