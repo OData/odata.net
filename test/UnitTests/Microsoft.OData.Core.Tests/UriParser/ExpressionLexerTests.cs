@@ -1459,6 +1459,67 @@ namespace Microsoft.OData.Tests.UriParser
                 CloseBraceToken);
         }
 
+        [Theory]
+        [InlineData("00000000-0000-0000-0000-000000000000")]
+        [InlineData("1eab3456-1234-4abc-abcd-00000f000000")]
+        [InlineData("ABCDEF12-ABCD-ABCD-ABCD-ABCDEFABCDEF")]
+        public void GuidLiteralLeavesEveryDelimiterForTheNextToken(string guid)
+        {
+            foreach (string delimiter in new[] { ",", ")", "]", "}", " ", "" })
+            {
+                var lexer = new ExpressionLexer(this.model, guid + delimiter, true, false);
+
+                Assert.Equal(ExpressionTokenKind.GuidLiteral, lexer.CurrentToken.Kind);
+                Assert.Equal(guid, lexer.CurrentToken.Text.ToString());
+                Assert.Equal(0, lexer.CurrentToken.Position);
+                lexer.NextToken();
+                if (delimiter.Length > 0 && delimiter != " ")
+                {
+                    Assert.Equal(delimiter, lexer.CurrentToken.Text.ToString());
+                    Assert.Equal(guid.Length, lexer.CurrentToken.Position);
+                    lexer.NextToken();
+                }
+
+                Assert.Equal(ExpressionTokenKind.End, lexer.CurrentToken.Kind);
+                Assert.Equal(guid.Length + delimiter.Length, lexer.CurrentToken.Position);
+                lexer.NextToken();
+                Assert.Equal(ExpressionTokenKind.End, lexer.CurrentToken.Kind);
+            }
+        }
+
+        [Fact]
+        public void ClosingBracePreservesOtherLiteralKindsAndNumericFallback()
+        {
+            var literals = new[]
+            {
+                ("2025-12-23", ExpressionTokenKind.DateOnlyLiteral),
+                ("2025-12-23T12:34:56Z", ExpressionTokenKind.DateTimeOffsetLiteral),
+                ("2025-12-23T12:34:56+03:00", ExpressionTokenKind.DateTimeOffsetLiteral),
+                ("12:34:56.789", ExpressionTokenKind.TimeOnlyLiteral),
+                ("1e2", ExpressionTokenKind.SingleLiteral),
+                ("1e-2", ExpressionTokenKind.SingleLiteral),
+                ("1.25", ExpressionTokenKind.SingleLiteral)
+            };
+
+            foreach (var (literal, kind) in literals)
+            {
+                var lexer = new ExpressionLexer(this.model, literal + "},0", true, false);
+
+                Assert.Equal(kind, lexer.CurrentToken.Kind);
+                Assert.Equal(literal, lexer.CurrentToken.Text.ToString());
+                lexer.NextToken();
+                Assert.Equal(ExpressionTokenKind.CloseBrace, lexer.CurrentToken.Kind);
+                Assert.Equal(literal.Length, lexer.CurrentToken.Position);
+                lexer.NextToken();
+                Assert.Equal(ExpressionTokenKind.Comma, lexer.CurrentToken.Kind);
+                lexer.NextToken();
+                Assert.Equal(ExpressionTokenKind.IntegerLiteral, lexer.CurrentToken.Kind);
+                Assert.Equal("0", lexer.CurrentToken.Text.ToString());
+                lexer.NextToken();
+                Assert.Equal(ExpressionTokenKind.End, lexer.CurrentToken.Kind);
+            }
+        }
+
         // Regression: a GUID literal followed by ']' must still be recognized as a GUID,
         // not have the closing bracket folded into the literal. Previously ParseLiteral only
         // stopped at ',', ')', and ' ', so the GUID-detection path failed for any GUID that
