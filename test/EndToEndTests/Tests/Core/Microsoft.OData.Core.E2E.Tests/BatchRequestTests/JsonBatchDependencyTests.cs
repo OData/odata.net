@@ -140,14 +140,14 @@ public class JsonBatchDependencyTests : EndToEndTestBase<JsonBatchDependencyTest
 
     public class JsonBatchDependencyController : ODataController
     {
-        [HttpGet("odata/Accounts(101)")]
-        public IActionResult GetAccount()
+        [HttpGet("odata/Accounts({key})")]
+        public IActionResult GetAccount(int key)
         {
-            return Ok(new Account { AccountID = 101 });
+            return Ok(new Account { AccountID = key });
         }
 
-        [HttpPatch("odata/Accounts(101)")]
-        public IActionResult PatchAccount()
+        [HttpPatch("odata/Accounts({key})")]
+        public IActionResult PatchAccount(int key)
         {
             return NoContent();
         }
@@ -217,7 +217,7 @@ public class JsonBatchDependencyTests : EndToEndTestBase<JsonBatchDependencyTest
                 Assert.Equal(i < memberCount ? 204 : 200, responses[i].GetProperty("status").GetInt32());
                 if (i >= memberCount)
                 {
-                    Assert.Equal(101, responses[i].GetProperty("body").GetProperty("accountID").GetInt32());
+                    Assert.Equal(101, responses[i].GetProperty("body").GetProperty("AccountID").GetInt32());
                 }
             }
         }
@@ -294,6 +294,6 @@ public class JsonBatchDependencyTests : EndToEndTestBase<JsonBatchDependencyTest
         Assert.Equal(1, responses.GetArrayLength());
         Assert.Equal("member", responses[0].GetProperty("id").GetString());
         Assert.Equal(200, responses[0].GetProperty("status").GetInt32());
-        Assert.Equal(101, responses[0].GetProperty("body").GetProperty("accountID").GetInt32());
+        Assert.Equal(101, responses[0].GetProperty("body").GetProperty("AccountID").GetInt32());
     }
 }
