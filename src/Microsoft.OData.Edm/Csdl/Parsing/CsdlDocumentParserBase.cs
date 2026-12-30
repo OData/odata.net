@@ -230,7 +230,7 @@ namespace Microsoft.OData.Edm.Csdl.Parsing
                 //// <NavigationPropertyPath/>
                 CsdlElement<CsdlExpressionBase>(CsdlConstants.Element_NavigationPropertyPath, OnNavigationPropertyPathExpression);
 
-            var annotationPathExpressionParser =
+            XmlElementParser<CsdlExpressionBase> annotationPathExpressionParser =
                 //// <AnnotationPath/>
                 CsdlElement<CsdlExpressionBase>(CsdlConstants.Element_AnnotationPath, OnAnnotationPathExpression);
 
