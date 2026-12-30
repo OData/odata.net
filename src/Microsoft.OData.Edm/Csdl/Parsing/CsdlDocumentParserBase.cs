@@ -521,7 +521,7 @@ namespace Microsoft.OData.Edm.Csdl.Parsing
         private static CsdlAnnotationPathExpression OnAnnotationPathExpression(XmlElementInfo element, XmlElementValueCollection childValues)
         {
             XmlTextValue text = childValues.FirstText;
-            return new CsdlAnnotationPathExpression(text != null ? text.TextValue : string.Empty, element.Location);
+            return new CsdlAnnotationPathExpression(text.TextValue ?? string.Empty, element.Location);
         }
 
         private CsdlLabeledExpressionReferenceExpression OnLabeledElementReferenceExpression(XmlElementInfo element, XmlElementValueCollection childValues)
