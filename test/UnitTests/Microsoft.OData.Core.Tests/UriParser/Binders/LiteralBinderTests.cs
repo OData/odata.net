@@ -294,6 +294,60 @@ namespace Microsoft.OData.Tests.UriParser.Binders
 
         #endregion
 
+        [Theory]
+        [InlineData("None,Red", 1)]
+        [InlineData("Red,Red", 1)]
+        [InlineData("Red,Blue,Red", 3)]
+        [InlineData(" Blue , Red ", 3)]
+        [InlineData("High,Red", 4294967297)]
+        [InlineData("Sign,Red", -9223372036854775807)]
+        [InlineData("All,Red", -1)]
+        public void CombinedFlagNamesUseBitwiseOrWithoutTruncation(string text, long expected)
+        {
+            var color = new EdmEnumType("NS", "Color", EdmPrimitiveTypeKind.Int64, true);
+            color.AddMember("None", new EdmEnumMemberValue(0));
+            color.AddMember("Red", new EdmEnumMemberValue(1));
+            color.AddMember("Blue", new EdmEnumMemberValue(2));
+            color.AddMember("High", new EdmEnumMemberValue(1L << 32));
+            color.AddMember("Sign", new EdmEnumMemberValue(long.MinValue));
+            color.AddMember("All", new EdmEnumMemberValue(-1));
+            var type = new EdmEnumTypeReference(color, false);
+            var token = new LiteralToken(text, "'" + text + "'", EdmCoreModel.Instance.GetString(false)) { ExpectedType = type };
+
+            var node = Assert.IsType<ConstantNode>(LiteralBinder.BindLiteral(token));
+
+            Assert.Equal(expected.ToString(System.Globalization.CultureInfo.InvariantCulture), Assert.IsType<ODataEnumValue>(node.Value).Value);
+            Assert.Same(type, node.TypeReference);
+            Assert.Equal("'" + text + "'", node.LiteralText);
+        }
+
+        [Theory]
+        [InlineData(null, true)]
+        [InlineData(null, false)]
+        [InlineData("", true)]
+        [InlineData("Red,", false)]
+        public void NullAndInvalidFlagValuesKeepTheirExceptionContracts(string text, bool nullable)
+        {
+            var color = new EdmEnumType("NS", "Color", isFlags: true);
+            color.AddMember("Red", new EdmEnumMemberValue(1));
+            var type = new EdmEnumTypeReference(color, nullable);
+            string literal = text == null ? "null" : "'" + text + "'";
+            var token = new LiteralToken(text, literal, EdmCoreModel.Instance.GetString(true)) { ExpectedType = type };
+            if (text == null && nullable)
+            {
+                token.InferredType = null;
+                var node = Assert.IsType<ConstantNode>(LiteralBinder.BindLiteral(token));
+                Assert.Null(node.Value);
+                Assert.Same(type, node.TypeReference);
+            }
+            else
+            {
+                var exception = Assert.Throws<ODataException>(() => LiteralBinder.BindLiteral(token));
+                string expected = text == null ? Error.Format(SRResources.LiteralBinder_CannotBindNullLiteralToNonNullableType, literal, "NS.Color") : Error.Format(SRResources.Binder_IsNotValidEnumConstant, literal);
+                Assert.Equal(expected, exception.Message);
+            }
+        }
+
         #region Type Conversion Tests
 
         [Fact]
