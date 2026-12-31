@@ -1,0 +1,2 @@
+Microsoft.OData.UriParser.ODataUriParserSettings.EnableLegacyQuotedGuidLists.get -> bool
+Microsoft.OData.UriParser.ODataUriParserSettings.EnableLegacyQuotedGuidLists.set -> void

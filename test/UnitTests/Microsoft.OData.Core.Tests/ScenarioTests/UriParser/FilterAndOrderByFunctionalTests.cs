@@ -3695,6 +3695,56 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
             test.Throws<ODataException>(Error.Format(SRResources.LiteralBinder_CannotConvertPrimitiveValue, firstGuid, "Edm.Guid"));
         }
 
+        [Theory]
+        [InlineData("('D01663CF-EB21-4A0E-88E0-361C10ACE7FD', 492CF54A-84C9-490C-A7A4-B5010FAD8104, null)")]
+        [InlineData("('D01663CF-EB21-4A0E-88E0-361C10ACE7FD', '492CF54A-84C9-490C-A7A4-B5010FAD8104', null)")]
+        [InlineData("['D01663CF-EB21-4A0E-88E0-361C10ACE7FD', {492CF54A-84C9-490C-A7A4-B5010FAD8104}, null]")]
+        public void LegacyQuotedGuidListsBindTypedValuesAndPreserveLiteralText(string values)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People?$filter=MyGuid in " + values, UriKind.Relative));
+            parser.Settings.EnableLegacyQuotedGuidLists = true;
+
+            var expression = Assert.IsType<InNode>(parser.ParseFilter().Expression);
+            var collection = Assert.IsType<CollectionConstantNode>(expression.Right);
+            Assert.Equal(values, collection.LiteralText.ToString());
+            Assert.Collection(collection.Items,
+                item =>
+                {
+                    var constant = Assert.IsType<ConstantNode>(item);
+                    Assert.True(constant.TypeReference.IsGuid());
+                    Assert.Equal(Guid.Parse("D01663CF-EB21-4A0E-88E0-361C10ACE7FD"), constant.Value);
+                    Assert.Equal(values[1..values.IndexOf(',')], constant.LiteralText);
+                },
+                item => Assert.Equal(Guid.Parse("492CF54A-84C9-490C-A7A4-B5010FAD8104"), Assert.IsType<ConstantNode>(item).Value),
+                item => Assert.Null(Assert.IsType<ConstantNode>(item).Value));
+        }
+
+        [Fact]
+        public void LegacyQuotedGuidListsPreserveGuidShapedStringsForStringProperties()
+        {
+            const string value = "D01663CF-EB21-4A0E-88E0-361C10ACE7FD";
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri($"People?$filter=Name in ('{value}')", UriKind.Relative));
+            parser.Settings.EnableLegacyQuotedGuidLists = true;
+
+            var expression = Assert.IsType<InNode>(parser.ParseFilter().Expression);
+            var collection = Assert.IsType<CollectionConstantNode>(expression.Right);
+            Assert.Equal(value, Assert.IsType<ConstantNode>(Assert.Single(collection.Items)).Value);
+        }
+
+        [Theory]
+        [InlineData("MyGuid in (\"D01663CF-EB21-4A0E-88E0-361C10ACE7FD\")")]
+        [InlineData("MyGuid in ['D01663CF-EB21-4A0E-88E0-361C10ACE7FD', \"492CF54A-84C9-490C-A7A4-B5010FAD8104\"]")]
+        [InlineData("MyGuid in ('D01663CF-EB21-4A0E-88E0-361C10ACE7FD', 'not-a-guid')")]
+        [InlineData("MyGuid eq 'D01663CF-EB21-4A0E-88E0-361C10ACE7FD'")]
+        [InlineData("ID in ('1')")]
+        public void LegacyQuotedGuidListsRejectInvalidGuidsAndUnrelatedConversions(string filter)
+        {
+            var parser = new ODataUriParser(HardCodedTestModel.TestModel, new Uri("People?$filter=" + filter, UriKind.Relative));
+            parser.Settings.EnableLegacyQuotedGuidLists = true;
+
+            Assert.Throws<ODataException>(() => parser.ParseFilter());
+        }
+
         [Fact]
         public void FilterWithBinaryOperationWithGuid()
         {

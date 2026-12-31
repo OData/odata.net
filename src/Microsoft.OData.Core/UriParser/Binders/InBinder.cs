@@ -102,17 +102,28 @@ namespace Microsoft.OData.UriParser
             {
                 collectionToken.ExpectedCollectionType = expectedType;
 
-                // OData 8 accepted braced GUIDs in Guid-valued 'in' lists. They are data, not
-                // placeholders, but the syntax parser cannot distinguish them without the item type.
-                if (!this.configuration.EnableUriTemplateParsing && expectedType.ElementType().IsGuid() &&
-                    collectionToken.OriginalText.Span.Contains('{'))
+                // Only the binder knows whether these OData 8 literal forms occur in a Guid-valued 'in' list.
+                bool allowBracedGuids = !this.configuration.EnableUriTemplateParsing;
+                bool allowQuotedGuids = this.configuration.Settings.EnableLegacyQuotedGuidLists;
+                if (expectedType.ElementType().IsGuid() &&
+                    (allowQuotedGuids
+                        ? collectionToken.OriginalText.Span.ContainsAny('{', '\'')
+                        : allowBracedGuids && collectionToken.OriginalText.Span.Contains('{')))
                 {
                     for (int i = 0; i < collectionToken.Items.Count; i++)
                     {
-                        if (collectionToken.Items[i] is LiteralToken { Value: UriTemplateExpression } literal &&
+                        QueryToken item = collectionToken.Items[i];
+                        if (allowBracedGuids &&
+                            item is LiteralToken { Value: UriTemplateExpression } literal &&
                             Guid.TryParseExact(literal.OriginalText, "B", out Guid guid))
                         {
                             collectionToken.Items[i] = new LiteralToken(guid, literal.OriginalText);
+                        }
+                        else if (allowQuotedGuids &&
+                            item is LiteralToken { Value: string text, OriginalText: ['\'', .., '\''] } quoted &&
+                            UriUtils.TryUriStringToGuid(text, out guid))
+                        {
+                            collectionToken.Items[i] = new LiteralToken(guid, quoted.OriginalText);
                         }
                     }
                 }
