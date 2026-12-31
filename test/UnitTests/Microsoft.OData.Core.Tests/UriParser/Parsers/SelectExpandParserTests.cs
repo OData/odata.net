@@ -147,7 +147,8 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
             Action parse = () => parser.ParseSelect();
 
             // Assert
-            parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$select", 1, 0));
+            ODataException exception = parse.Throws<ODataException>(Error.Format(SRResources.UriParser_SelectExpandDepthExceeded, "$select", 1, 0));
+            Assert.Contains(nameof(ODataUriParserSettings.MaximumSelectExpandDepth), exception.Message);
         }
 
         [Fact]
