@@ -63,7 +63,7 @@ public class EdmxRoundTripTests : EdmLibTestCaseBase
         using var output = new StringWriter();
         using (XmlWriter writer = XmlWriter.Create(output))
         {
-            bool written = CsdlWriter.TryWriteCsdl(model, writer, CsdlTarget.OData, out IEnumerable<EdmError> writeErrors);
+            bool written = CsdlWriter.TryWriteCsdl(model, writer, out IEnumerable<EdmError> writeErrors);
 
             Assert.True(written, string.Join("; ", writeErrors.Select(error => error.ErrorMessage)));
             Assert.Empty(writeErrors);
