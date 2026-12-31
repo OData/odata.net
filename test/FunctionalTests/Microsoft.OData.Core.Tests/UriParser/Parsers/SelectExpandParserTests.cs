@@ -55,7 +55,9 @@ namespace Microsoft.OData.Tests.UriParser.Parsers
             Assert.Equal(2, parser.ParseSelect().SelectTerms.Count());
 
             parser = new SelectExpandParser("one($select=)", 800) { MaxSelectExpandDepth = 0 };
-            Assert.Equal(ODataErrorStrings.UriParser_SelectExpandDepthExceeded("$select", 1, 0), Assert.Throws<ODataException>(() => parser.ParseSelect()).Message);
+            ODataException exception = Assert.Throws<ODataException>(() => parser.ParseSelect());
+            Assert.Equal(ODataErrorStrings.UriParser_SelectExpandDepthExceeded("$select", 1, 0), exception.Message);
+            Assert.Contains(nameof(ODataUriParserSettings.MaximumSelectExpandDepth), exception.Message);
         }
 
         [Theory]
