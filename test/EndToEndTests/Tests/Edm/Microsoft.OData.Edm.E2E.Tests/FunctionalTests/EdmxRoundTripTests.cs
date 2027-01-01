@@ -9,6 +9,7 @@ using System.Xml.Linq;
 using Microsoft.OData.Edm.Csdl;
 using Microsoft.OData.Edm.E2E.Tests.Common;
 using Microsoft.OData.Edm.Validation;
+using Microsoft.OData.Edm.Vocabularies;
 
 namespace Microsoft.OData.Edm.E2E.Tests.FunctionalTests;
 
@@ -18,6 +19,69 @@ namespace Microsoft.OData.Edm.E2E.Tests.FunctionalTests;
 /// </summary>
 public class EdmxRoundTripTests : EdmLibTestCaseBase
 {
+    [Theory]
+    [InlineData(EdmVersion.V40)]
+    [InlineData(EdmVersion.V401)]
+    public void RoundTrip_AnnotationPathCollection_PreservesEmptyPathsDuplicatesAndOrder(EdmVersion edmVersion)
+    {
+        string version = edmVersion == EdmVersion.V401 ? "4.01" : "4.0";
+        string csdl = $@"<edmx:Edmx Version=""{version}"" xmlns:edmx=""http://docs.oasis-open.org/odata/ns/edmx"">
+  <edmx:DataServices>
+    <Schema Namespace=""NS"" xmlns=""http://docs.oasis-open.org/odata/ns/edm"">
+      <Term Name=""Visualizations"" Type=""Collection(Edm.AnnotationPath)"" />
+      <EntityType Name=""Customer"">
+        <Key><PropertyRef Name=""Id"" /></Key>
+        <Property Name=""Id"" Type=""Edm.Int32"" />
+      </EntityType>
+      <Annotations Target=""NS.Customer"">
+        <Annotation Term=""NS.Visualizations"">
+          <Collection>
+            <AnnotationPath/>
+            <AnnotationPath>@NS.First</AnnotationPath>
+            <AnnotationPath>@NS.Second</AnnotationPath>
+            <AnnotationPath>@NS.First</AnnotationPath>
+          </Collection>
+        </Annotation>
+      </Annotations>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>";
+
+        using var input = new StringReader(csdl);
+        using XmlReader reader = XmlReader.Create(input);
+        bool parsed = CsdlReader.TryParse(reader, out IEdmModel model, out IEnumerable<EdmError> errors);
+
+        Assert.True(parsed, string.Join("; ", errors.Select(error => error.ErrorMessage)));
+        Assert.Empty(errors);
+        IEdmVocabularyAnnotation annotation = Assert.Single(model.VocabularyAnnotations);
+        var collection = Assert.IsAssignableFrom<IEdmCollectionExpression>(annotation.Value);
+        var paths = collection.Elements.Select(element => Assert.IsAssignableFrom<IEdmPathExpression>(element)).ToArray();
+        string[] expectedPaths = { string.Empty, "@NS.First", "@NS.Second", "@NS.First" };
+        Assert.All(paths, path => Assert.Equal(EdmExpressionKind.AnnotationPath, path.ExpressionKind));
+        Assert.Equal(expectedPaths, paths.Select(path => path.Path));
+
+        using var output = new StringWriter();
+        using (XmlWriter writer = XmlWriter.Create(output))
+        {
+            bool written = CsdlWriter.TryWriteCsdl(model, writer, out IEnumerable<EdmError> writeErrors);
+
+            Assert.True(written, string.Join("; ", writeErrors.Select(error => error.ErrorMessage)));
+            Assert.Empty(writeErrors);
+        }
+
+        using var roundTripInput = new StringReader(output.ToString());
+        using XmlReader roundTripReader = XmlReader.Create(roundTripInput);
+        bool reparsed = CsdlReader.TryParse(roundTripReader, out IEdmModel roundTripModel, out IEnumerable<EdmError> readErrors);
+
+        Assert.True(reparsed, string.Join("; ", readErrors.Select(error => error.ErrorMessage)));
+        Assert.Empty(readErrors);
+        IEdmVocabularyAnnotation roundTripAnnotation = Assert.Single(roundTripModel.VocabularyAnnotations);
+        var roundTripCollection = Assert.IsAssignableFrom<IEdmCollectionExpression>(roundTripAnnotation.Value);
+        var roundTripPaths = roundTripCollection.Elements.Select(element => Assert.IsAssignableFrom<IEdmPathExpression>(element)).ToArray();
+        Assert.All(roundTripPaths, path => Assert.Equal(EdmExpressionKind.AnnotationPath, path.ExpressionKind));
+        Assert.Equal(expectedPaths, roundTripPaths.Select(path => path.Path));
+    }
+
     [Fact]
     public void Validate_InvalidNamespaceAndVersionInEdmx_ThrowsVersionMismatchError()
     {
