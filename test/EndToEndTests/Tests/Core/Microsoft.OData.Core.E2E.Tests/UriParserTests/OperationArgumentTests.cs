@@ -128,6 +128,16 @@ public class OperationArgumentTests : EndToEndTestBase<OperationArgumentTests.Te
         Assert.Equal(2, result.GetProperty("ID").GetInt32());
         Assert.Equal(expected, result.GetProperty("Value").GetInt32());
         Assert.False(result.TryGetProperty("Name", out _));
+
+        using var filteredResponse = await Client.GetAsync("odata/" + path + separator + "$filter=ID eq 1&$count=true&$select=ID,Value");
+        string filteredBody = await filteredResponse.Content.ReadAsStringAsync();
+        Assert.True(filteredResponse.StatusCode == HttpStatusCode.OK, filteredBody);
+        using var filteredDocument = JsonDocument.Parse(filteredBody);
+        Assert.Equal(1, filteredDocument.RootElement.GetProperty("@odata.count").GetInt32());
+        var filteredResult = Assert.Single(filteredDocument.RootElement.GetProperty("value").EnumerateArray());
+        Assert.Equal(1, filteredResult.GetProperty("ID").GetInt32());
+        Assert.Equal(expected, filteredResult.GetProperty("Value").GetInt32());
+        Assert.False(filteredResult.TryGetProperty("Name", out _));
     }
 
     [Theory]
