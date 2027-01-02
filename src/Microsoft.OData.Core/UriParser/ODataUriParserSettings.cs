@@ -129,7 +129,8 @@ namespace Microsoft.OData.UriParser
                 MaximumSelectExpandDepth = this.MaximumSelectExpandDepth,
                 MaximumExpansionDepth = this.MaximumExpansionDepth,
                 MaximumExpansionCount = this.MaximumExpansionCount,
-                EnableParsingKeyAsSegment = this.EnableParsingKeyAsSegment
+                EnableParsingKeyAsSegment = this.EnableParsingKeyAsSegment,
+                EnableLegacyQuotedGuidLists = this.EnableLegacyQuotedGuidLists
             };
         }
 
@@ -213,6 +214,13 @@ namespace Microsoft.OData.UriParser
         /// True if url parser support parsing path with key as segment, otherwise false. The default is true.
         /// </summary>
         public bool EnableParsingKeyAsSegment { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether to accept single-quoted GUIDs in literal lists on the
+        /// right side of the <c>in</c> operator when the left operand is of type <c>Edm.Guid</c>.
+        /// This option provides compatibility with OData .NET 8. The default is <see langword="false"/>.
+        /// </summary>
+        public bool EnableLegacyQuotedGuidLists { get; set; }
 
         /// <summary>
         /// Gets or Sets the maximum recursive depth for a select and expand clause, which limits the maximum depth of the tree that can be parsed by the

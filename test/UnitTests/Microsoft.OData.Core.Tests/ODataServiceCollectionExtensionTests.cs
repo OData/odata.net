@@ -218,6 +218,7 @@ namespace Microsoft.OData.Tests
             {
                 parser.MaximumExpansionCount = 1;
                 parser.MaximumSelectExpandDepth = 25;
+                parser.EnableLegacyQuotedGuidLists = true;
             });
             Assert.True(services.Count == 11);
 
@@ -233,6 +234,7 @@ namespace Microsoft.OData.Tests
             Assert.NotNull(parserSettings);
             Assert.Equal(1, parserSettings.MaximumExpansionCount);
             Assert.Equal(25, parserSettings.MaximumSelectExpandDepth);
+            Assert.True(parserSettings.EnableLegacyQuotedGuidLists);
         }
 
         [Fact]
