@@ -288,9 +288,8 @@ namespace Microsoft.OData.Tests.ScenarioTests.UriParser
 
             if (count == 3)
             {
-                string expected = literal.Contains("Red,Blue", StringComparison.Ordinal) ? "3" : "1";
-                Assert.Equal(expected, Assert.IsType<ODataEnumValue>(Assert.IsType<ConstantNode>(collection.Items.First()).Value).Value);
-                Assert.Equal(expected, Assert.IsType<ODataEnumValue>(Assert.IsType<ConstantNode>(collection.Items.Last()).Value).Value);
+                string[] expected = literal.Contains("Red,Blue", StringComparison.Ordinal) ? new[] { "3", null, "3" } : new[] { "1", "2", "1" };
+                Assert.Equal(expected, collection.Items.Select(item => Assert.IsType<ConstantNode>(item)).Select(node => node.Value == null ? null : Assert.IsType<ODataEnumValue>(node.Value).Value));
             }
         }
 
