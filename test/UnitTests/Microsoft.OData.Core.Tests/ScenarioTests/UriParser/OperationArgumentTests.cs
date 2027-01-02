@@ -11,7 +11,7 @@ using Microsoft.OData.Edm;
 using Microsoft.OData.UriParser;
 using Xunit;
 
-namespace Microsoft.OData.Tests.ScenarioTests.UriParser
+namespace Microsoft.OData.Core.Tests.ScenarioTests.UriParser
 {
     public class OperationArgumentTests
     {
